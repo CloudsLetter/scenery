@@ -15,6 +15,9 @@ COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --filter @scenery/web... --filter @scenery/api-contract...
 COPY packages/api-contract packages/api-contract
 COPY apps/web apps/web
+# check-export.mjs (run by the web build) reads shell route names from
+# webui.go, so the file must exist in the build context before building.
+COPY apps/server/internal/webui/webui.go apps/server/internal/webui/webui.go
 # output: "export" -> apps/web/out (HTML/CSS/JS only; no server runtime).
 RUN pnpm --filter @scenery/web build
 
