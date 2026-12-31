@@ -1,0 +1,17 @@
+{
+  "name": "@scenery/api-contract",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "openapi.yaml",
+    "src"
+  ],
+  "scripts": {
+    "gen": "openapi-typescript openapi.yaml -o src/schema.d.ts",
+    "lint": "redocly lint openapi.yaml"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0",
+    "@redocly/cli": "^2.99.0"
+  }
+}

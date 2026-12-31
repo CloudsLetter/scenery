@@ -1,0 +1,50 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/scenery/scenery
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  apiPort: 8080
+
+publicUrl: http://localhost:8080
+
+persistence:
+  enabled: true
+  size: 10Gi
+
+secret:
+  # Provide an existing Secret with key `secret-key` (32-byte key, accepted as
+  # 64-char hex, 44-char base64 or a 32-char raw string).
+  existingSecret: ""
+
+# SQLite mode requires Recreate + a single replica owning the data volume.
+# PostgreSQL + S3 mode can roll with RollingUpdate and scale out via HPA.
+strategy: Recreate
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+postgresql:
+  enabled: false
+  url: ""
+s3:
+  enabled: false
+  endpoint: ""
+
+ingress:
+  enabled: false
+  host: scenery.example.com
+  annotations: {}
+  tls: []

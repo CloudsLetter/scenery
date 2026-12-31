@@ -1,0 +1,40 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# go
+apps/server/bin/
+coverage.out
+coverage*.txt
+
+# runtime data (sqlite db, blobs, temp uploads)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# toolchain user-state
+.home/
+*.pid
+
+# editors / os
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+
+# compiled binaries accidentally produced inside the server directory
+apps/server/scenery

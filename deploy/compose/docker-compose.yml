@@ -1,0 +1,48 @@
+services:
+  scenery:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: scenery:local
+    ports:
+      - "8080:8080"
+    environment:
+      SCENERY_ADDR: ":8080"
+      SCENERY_DATA_DIR: /data
+      SCENERY_PUBLIC_URL: http://localhost:8080
+      SCENERY_SECRET_KEY: ${SCENERY_SECRET_KEY:-}
+      SCENERY_DB_DRIVER: ${SCENERY_DB_DRIVER:-sqlite3}
+      SCENERY_DATABASE_URL: ${SCENERY_DATABASE_URL:-}
+    volumes:
+      - scenery-data:/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["s3-postgres"]
+    environment:
+      POSTGRES_USER: scenery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scenery-dev}
+      POSTGRES_DB: scenery
+    volumes:
+      - scenery-pg:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["s3-postgres"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-scenery}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-scenery-dev-secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - scenery-minio:/data
+    restart: unless-stopped
+
+volumes:
+  scenery-data:
+  scenery-pg:
+  scenery-minio:

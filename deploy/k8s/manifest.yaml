@@ -1,0 +1,120 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scenery
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scenery-config
+  namespace: scenery
+data:
+  SCENERY_ADDR: ":8080"
+  SCENERY_DATA_DIR: "/data"
+  SCENERY_PUBLIC_URL: "https://scenery.example.com"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: scenery-data
+  namespace: scenery
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scenery
+  namespace: scenery
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: scenery
+  template:
+    metadata:
+      labels:
+        app: scenery
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: scenery
+          image: ghcr.io/scenery/scenery:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: api
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: scenery-config
+          env:
+            - name: SCENERY_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: scenery-secrets
+                  key: secret-key
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /api/v1/system/bootstrap
+              port: api
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: api
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: scenery-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scenery
+  namespace: scenery
+spec:
+  selector:
+    app: scenery
+  ports:
+    - name: api
+      port: 8080
+      targetPort: api
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: scenery
+  namespace: scenery
+spec:
+  rules:
+    - host: scenery.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scenery
+                port:
+                  number: 8080

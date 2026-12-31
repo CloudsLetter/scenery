@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (vet, tests, coverage, smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/server/go.mod
+          cache-dependency-path: apps/server/go.sum
+
+      - name: Install libvips and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libvips-dev
+
+      - name: Go vet
+        working-directory: apps/server
+        run: go vet ./...
+
+      - name: Go tests with race detector
+        working-directory: apps/server
+        run: go test -race -p 2 ./...
+
+      - name: Coverage gate
+        run: bash scripts/coverage-check.sh
+
+      - name: Build server
+        working-directory: apps/server
+        run: go build -o bin/scenery ./cmd/scenery
+
+      - name: End-to-end smoke
+        run: bash scripts/smoke.sh
+
+  web:
+    name: Web and contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.31.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: ESLint
+        run: pnpm --filter web lint
+
+      - name: TypeScript typecheck
+        run: pnpm --filter web typecheck
+
+      - name: Next.js production build
+        run: pnpm --filter web build
+
+      - name: Lint OpenAPI contract
+        run: pnpm --filter api-contract run lint
+
+      - name: Verify deployment manifests
+        run: node scripts/verify-deploy.mjs

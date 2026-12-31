@@ -1,0 +1,9 @@
+packages:
+  - apps/web
+  - packages/api-contract
+minimumReleaseAgeExclude:
+  - framer-motion@15.0.4
+  - lucide-react@1.97.0
+  - motion-dom@15.0.4
+  - motion-utils@15.0.4
+  - motion@15.0.4

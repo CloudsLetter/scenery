@@ -1,0 +1,116 @@
+/*
+ * Scenery design tokens — 方案 A「Precision Studio」（docs/DESIGN.md §2–§4）。
+ * Light values live on :root, dark values on .dark; Tailwind v4 maps them
+ * into utilities via the @theme inline block below, so bg-surface /
+ * text-fg-secondary / border-border etc. always follow the active theme.
+ */
+
+:root {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-subtle: #f4f4f5;
+  --border: #e4e4e7;
+  --fg: #09090b;
+  --fg-secondary: #52525b;
+  --primary: #18181b;
+  --primary-fg: #fafafa;
+
+  /* Jade Teal — 克制点缀：成功 / 强调 / 上传进度 / 链接 hover。禁止大面积铺色。 */
+  --accent: #0d9488;
+  --accent-fg: #ffffff;
+  --accent-subtle: rgba(13, 148, 136, 0.1);
+
+  --danger: #dc2626;
+  --danger-fg: #ffffff;
+  --danger-subtle: rgba(220, 38, 38, 0.08);
+  --warning: #d97706;
+  --warning-subtle: rgba(217, 119, 6, 0.1);
+
+  /* 浮层专用阴影（克制、无发光）：命令面板 / 下拉 / 模态 / Toast。 */
+  --overlay-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  /* 棋盘格底（详情页缩放画布 / 透明图片底） */
+  --checker-light: #ececf0;
+  --checker-dark: #dcdcE3;
+
+  --focus-ring-color: var(--accent);
+}
+
+.dark {
+  --bg: #09090b;
+  --surface: #111114;
+  --surface-subtle: #18181c;
+  --border: #24242b;
+  --fg: #fafafa;
+  --fg-secondary: #a1a1aa;
+  --primary: #f4f4f5;
+  --primary-fg: #09090b;
+
+  --accent: #2dd4bf;
+  --accent-fg: #062b28;
+  --accent-subtle: rgba(45, 212, 191, 0.12);
+
+  --danger: #f87171;
+  --danger-fg: #1a0505;
+  --danger-subtle: rgba(248, 113, 113, 0.1);
+  --warning: #fbbf24;
+  --warning-subtle: rgba(251, 191, 36, 0.12);
+
+  --overlay-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+
+  --checker-light: #1d1d23;
+  --checker-dark: #26262e;
+
+  --focus-ring-color: var(--accent);
+}
+
+/*
+ * Tailwind v4 映射（inline：工具类直接引用上面的 CSS 变量，
+ * .dark 切换即时生效，无需重建主题）。
+ */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-border: var(--border);
+  --color-fg: var(--fg);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-primary: var(--primary);
+  --color-primary-fg: var(--primary-fg);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-danger: var(--danger);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+
+  /* 圆角刻度：控件 5px / 瓦片 7px / 浮层 10px。 */
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+
+  /* 字号刻度（px），行高统一 1.45。 */
+  --text-xs: 12px;
+  --text-xs--line-height: 1.45;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.45;
+  --text-base: 14px;
+  --text-base--line-height: 1.45;
+  --text-lg: 16px;
+  --text-lg--line-height: 1.45;
+  --text-xl: 18px;
+  --text-xl--line-height: 1.45;
+  --text-2xl: 22px;
+  --text-2xl--line-height: 1.45;
+  --text-3xl: 28px;
+  --text-3xl--line-height: 1.45;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, Consolas,
+    monospace;
+
+  --shadow-overlay: var(--overlay-shadow);
+}

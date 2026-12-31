@@ -1,0 +1,226 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import * as api from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { t } from "@/lib/i18n/messages";
+
+/**
+ * 极简登录页：identifier + password；注册开放时提供注册切换。
+ */
+export default function LoginPage() {
+  const router = useRouter();
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [setupDone, setSetupDone] = useState(true);
+
+  const [identifier, setIdentifier] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getBootstrap()
+      .then((b) => {
+        if (cancelled) return;
+        setRegistrationOpen(b.registration_enabled);
+        setSetupDone(b.setup_completed);
+        if (!b.setup_completed) router.replace("/setup");
+      })
+      .catch(() => {
+        // bootstrap 失败时保持登录默认形态。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (mode === "login") {
+        await api.login({ identifier: identifier.trim(), password });
+      } else {
+        await api.register({
+          username: username.trim(),
+          email: email.trim(),
+          password,
+        });
+      }
+      router.replace("/gallery");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        // 注册开关关闭等 403 场景给出明确提示。
+        if (err.status === 403 && mode === "register") {
+          setRegistrationOpen(false);
+          setMode("login");
+        }
+        setError(err.message);
+      } else {
+        setError(t("error.network"));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-bg px-4">
+      <div className="w-full max-w-sm">
+        <div className="mb-8 flex flex-col gap-1.5">
+          <p className="text-sm font-medium text-fg-secondary">
+            {t("common.appName")}
+          </p>
+          <h1 className="text-2xl font-semibold text-fg">
+            {mode === "login" ? t("login.title") : t("register.title")}
+          </h1>
+          <p className="text-sm text-fg-secondary">
+            {mode === "login"
+              ? t("login.subtitle")
+              : t("register.subtitle")}
+          </p>
+        </div>
+
+        <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+          {mode === "login" ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="identifier"
+                  className="text-sm font-medium text-fg"
+                >
+                  {t("login.identifier")}
+                </label>
+                <Input
+                  id="identifier"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  autoComplete="username"
+                  required
+                  autoFocus
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="reg-username"
+                  className="text-sm font-medium text-fg"
+                >
+                  {t("register.username")}
+                </label>
+                <Input
+                  id="reg-username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                  minLength={3}
+                  maxLength={32}
+                  required
+                  autoFocus
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="reg-email"
+                  className="text-sm font-medium text-fg"
+                >
+                  {t("register.email")}
+                </label>
+                <Input
+                  id="reg-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                />
+              </div>
+            </>
+          )}
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="password" className="text-sm font-medium text-fg">
+              {t("login.password")}
+            </label>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={
+                mode === "register" ? t("register.passwordHint") : undefined
+              }
+              autoComplete={
+                mode === "login" ? "current-password" : "new-password"
+              }
+              minLength={mode === "register" ? 10 : undefined}
+              required
+            />
+          </div>
+
+          {error && <p className="text-sm text-danger">{error}</p>}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            disabled={submitting}
+            className="mt-2"
+          >
+            {submitting && (
+              <Loader2 size={16} strokeWidth={1.65} className="animate-spin" />
+            )}
+            {submitting
+              ? mode === "login"
+                ? t("login.submitting")
+                : t("register.submitting")
+              : mode === "login"
+                ? t("login.submit")
+                : t("register.submit")}
+          </Button>
+        </form>
+
+        <div className="mt-4 flex items-center justify-between text-sm">
+          {registrationOpen ? (
+            <button
+              onClick={() => {
+                setMode(mode === "login" ? "register" : "login");
+                setError(null);
+              }}
+              className="rounded-sm text-fg-secondary transition-colors duration-150 hover:text-fg"
+            >
+              {mode === "login"
+                ? t("login.toRegister")
+                : t("register.backToLogin")}
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-3">
+            {!setupDone && (
+              <Link href="/setup" className="text-fg-secondary hover:text-fg">
+                {t("login.toSetup")}
+              </Link>
+            )}
+            <Link href="/" className="text-fg-secondary hover:text-fg">
+              {t("login.backHome")}
+            </Link>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

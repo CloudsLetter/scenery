@@ -1,0 +1,1206 @@
+openapi: 3.1.0
+info:
+  title: Scenery API
+  version: 0.1.0
+  description: |
+    Scenery 自托管图床系统 RESTful API 契约（唯一事实源）。
+
+    统一响应信封：单资源 `{"data": {...}}`；列表 `{"data": [...], "meta": {...}}`；
+    错误 `{"error": {"code", "message", "request_id"}}`。
+
+    认证：浏览器 `scenery_session` Cookie + `X-CSRF-Token`（变更请求）；
+    API `Authorization: Bearer scn_live_…`（按 scopes 最小权限）。
+  license:
+    name: AGPL-3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.txt
+servers:
+  - url: /
+    description: Same-origin (default deployment; paths carry the /api/v1 prefix)
+security:
+  - sessionCookie: []
+  - bearerToken: []
+tags:
+  - name: system
+    description: 初始化与站点状态
+  - name: auth
+    description: 认证与账户
+  - name: tokens
+    description: API Token 管理
+  - name: images
+    description: 图片管理
+  - name: trash
+    description: 回收站
+  - name: albums
+    description: 相册管理
+  - name: shares
+    description: 公开分享
+  - name: admin
+    description: 系统管理
+  - name: delivery
+    description: 图片分发（/i 路由，非 JSON）
+
+paths:
+  /api/v1/system/bootstrap:
+    get:
+      tags: [system]
+      operationId: getBootstrap
+      summary: 站点初始化状态（公开）
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BootstrapEnvelope" }
+  /api/v1/system/setup:
+    post:
+      tags: [system]
+      operationId: setup
+      summary: 一次性初始化（仅未初始化时可用，完成后永久 409）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetupRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录（公开，按 IP 限流）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: OK（种 Session Cookie，返回 CSRF Token）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionEnvelope" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: 注册（受注册开关控制，成功后自动登录）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionEnvelope" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 退出登录（吊销会话）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkEnvelope" }
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: 当前用户资料与配额
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/tokens:
+    get:
+      tags: [tokens]
+      operationId: listTokens
+      summary: 列出当前用户的 API Token（会话）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenListEnvelope" }
+    post:
+      tags: [tokens]
+      operationId: createToken
+      summary: 创建 API Token（明文仅本次响应返回一次）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenCreateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenCreatedEnvelope" }
+  /api/v1/tokens/{id}:
+    delete:
+      tags: [tokens]
+      operationId: revokeToken
+      summary: 立即吊销 API Token
+      parameters:
+        - $ref: "#/components/parameters/TokenId"
+      responses:
+        "204":
+          description: No Content
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/images:
+    post:
+      tags: [images]
+      operationId: uploadImage
+      summary: 上传图片（multipart；魔数白名单，EXIF 净化，SHA-256 秒传）
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                visibility:
+                  type: string
+                  enum: [public, private]
+                  default: public
+                album_id:
+                  type: string
+                  description: 可选，归属相册的 short_id
+      responses:
+        "201":
+          description: Created（含全部变体与四格式链接；秒传同样返回完整资源）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageEnvelope" }
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMedia"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    get:
+      tags: [images]
+      operationId: listImages
+      summary: 游标分页检索图库
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: 关键词（标题/文件名） }
+        - { name: format, in: query, schema: { type: string }, description: "格式过滤：jpeg|png|webp|avif|gif|heic" }
+        - { name: visibility, in: query, schema: { type: string, enum: [public, private] } }
+        - { name: album_id, in: query, schema: { type: string }, description: 相册 short_id；unset_album 表示未归档 }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, oldest, largest], default: newest } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 40, maximum: 100 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageListEnvelope" }
+  /api/v1/images/{shortId}:
+    get:
+      tags: [images]
+      operationId: getImage
+      summary: 图片详情（变体、脱敏摄影参数、四格式链接）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageEnvelope" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [images]
+      operationId: updateImage
+      summary: 重命名 / 修改可见性
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImageUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageEnvelope" }
+    delete:
+      tags: [images]
+      operationId: deleteImage
+      summary: 软删除入回收站（?permanent=true 彻底删除并释放配额）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+        - { name: permanent, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "204":
+          description: No Content
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/images/batch:
+    post:
+      tags: [images]
+      operationId: batchImages
+      summary: 批量操作（多选命令坞）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BatchRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchResultEnvelope" }
+  /api/v1/images/{shortId}/sign:
+    post:
+      tags: [images]
+      operationId: signImageURL
+      summary: 为私有图片签发短时 HMAC 直链（仅所有者）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                variant:
+                  type: string
+                  enum: [orig, webp, thumb, avif, preview]
+                  default: webp
+                ttl_minutes:
+                  type: integer
+                  default: 30
+                  maximum: 1440
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      url: { type: string }
+                      expires_at: { type: string }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/trash/images:
+    get:
+      tags: [trash]
+      operationId: listTrash
+      summary: 回收站列表（含剩余保留天数）
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 40 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrashListEnvelope" }
+  /api/v1/trash/images/{shortId}/restore:
+    post:
+      tags: [trash]
+      operationId: restoreImage
+      summary: 从回收站恢复
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageEnvelope" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/albums:
+    get:
+      tags: [albums]
+      operationId: listAlbums
+      summary: 相册列表
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlbumListEnvelope" }
+    post:
+      tags: [albums]
+      operationId: createAlbum
+      summary: 创建相册
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlbumCreateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlbumEnvelope" }
+  /api/v1/albums/{shortId}:
+    get:
+      tags: [albums]
+      operationId: getAlbum
+      summary: 相册详情
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlbumEnvelope" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [albums]
+      operationId: updateAlbum
+      summary: 编辑相册（信息 / 封面 / 可见性 / 分享配置）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlbumUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlbumEnvelope" }
+    delete:
+      tags: [albums]
+      operationId: deleteAlbum
+      summary: 删除相册（不影响图片本体）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+      responses:
+        "204":
+          description: No Content
+  /api/v1/albums/{shortId}/images:
+    get:
+      tags: [albums]
+      operationId: listAlbumImages
+      summary: 相册内图片列表（游标分页）
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 40 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageListEnvelope" }
+
+  /api/v1/shares/{code}:
+    get:
+      tags: [shares]
+      operationId: getShare
+      summary: 分享相册元数据（未解锁时仅返回标题与 requires_password）
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/ShareCode"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareInfoEnvelope" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/shares/{code}/unlock:
+    post:
+      tags: [shares]
+      operationId: unlockShare
+      summary: 提交访问密码（Argon2id 校验；错误 5 次锁定 15 分钟）
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/ShareCode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: OK（签发作用域受限的短时 Share Cookie）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkEnvelope" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/shares/{code}/images:
+    get:
+      tags: [shares]
+      operationId: listShareImages
+      summary: 分享相册内图片（需已解锁或无密码；公开相册匿名可读）
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/ShareCode"
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 40 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageListEnvelope" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/storage-policies:
+    get:
+      tags: [admin]
+      operationId: listPolicies
+      summary: 存储策略列表（Secret 严格掩码）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyListEnvelope" }
+    post:
+      tags: [admin]
+      operationId: createPolicy
+      summary: 新增存储策略
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyUpsertRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyEnvelope" }
+  /api/v1/admin/storage-policies/{id}:
+    patch:
+      tags: [admin]
+      operationId: updatePolicy
+      summary: 更新存储策略（不传 secret 则保留原值）
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyUpsertRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyEnvelope" }
+    delete:
+      tags: [admin]
+      operationId: deletePolicy
+      summary: 删除存储策略（有 Blob 引用时 409）
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+      responses:
+        "204":
+          description: No Content
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/storage-policies/{id}/test:
+    post:
+      tags: [admin]
+      operationId: testPolicy
+      summary: 存储策略连通性自检
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      ok: { type: boolean }
+                      latency_ms: { type: integer }
+                      error: { type: [string, "null"] }
+
+  /api/v1/admin/users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      summary: 用户列表（Admin）
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserListEnvelope" }
+  /api/v1/admin/users/{id}:
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      summary: 调整角色 / 启停 / 配额（即时生效）
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUserUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+
+  /api/v1/admin/settings:
+    get:
+      tags: [admin]
+      operationId: getSettings
+      summary: 读取系统设置
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsEnvelope" }
+    patch:
+      tags: [admin]
+      operationId: updateSettings
+      summary: 更新系统设置（部分更新）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettingsUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsEnvelope" }
+
+  /api/v1/admin/audit-logs:
+    get:
+      tags: [admin]
+      operationId: listAuditLogs
+      summary: 审计日志检索
+      parameters:
+        - { name: action, in: query, schema: { type: string } }
+        - { name: actor_id, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogListEnvelope" }
+
+  /i/{shortId}/{filename}:
+    get:
+      tags: [delivery]
+      operationId: deliverImage
+      summary: 图片分发（公开缓存；私有鉴权；支持 ?v 变体与 ?s 签名）
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/ShortId"
+        - { name: filename, in: path, required: true, schema: { type: string } }
+        - { name: v, in: query, schema: { type: string, enum: [orig, webp, thumb, avif, preview], default: webp } }
+        - { name: s, in: query, schema: { type: string }, description: 短时 HMAC 签名（私有图直链） }
+      responses:
+        "200":
+          description: 图片字节（nosniff + CSP default-src 'none'；公开 immutable 长缓存）
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: scenery_session
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: "scn_live_… API Token（按 scopes 最小权限）"
+    shareCookie:
+      type: apiKey
+      in: cookie
+      name: scenery_share
+      description: 分享相册解锁后的短时作用域凭证
+  parameters:
+    ShortId:
+      name: shortId
+      in: path
+      required: true
+      schema: { type: string, maxLength: 10 }
+      description: 10 字符公开标识
+    ShareCode:
+      name: code
+      in: path
+      required: true
+      schema: { type: string, maxLength: 12 }
+    TokenId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    PolicyId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: 参数校验失败
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Unauthorized:
+      description: 未认证
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Forbidden:
+      description: 越权 / CSRF 失败 / 作用域不足 / 分享未解锁
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Conflict:
+      description: 冲突（初始化已完成 / 唯一键 / 仍被引用）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    PayloadTooLarge:
+      description: 超单文件上限 / 超配额
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    UnsupportedMedia:
+      description: 魔数白名单之外（SVG / 主动内容 / polyglot）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Unprocessable:
+      description: 解压炸弹 / 像素或帧数超限
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    RateLimited:
+      description: 限流 / 分享密码锁定
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        request_id: { type: string }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Error" }
+    Meta:
+      type: object
+      properties:
+        next_cursor: { type: [string, "null"] }
+        has_more: { type: boolean }
+        total: { type: integer }
+    OkEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            ok: { type: boolean }
+
+    Bootstrap:
+      type: object
+      required: [setup_completed, registration_enabled, site_name, allowed_mimes, max_file_bytes]
+      properties:
+        setup_completed: { type: boolean }
+        registration_enabled: { type: boolean }
+        site_name: { type: string }
+        allowed_mimes: { type: array, items: { type: string } }
+        max_file_bytes: { type: integer }
+    BootstrapEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Bootstrap" }
+    SetupRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username: { type: string, minLength: 3, maxLength: 32 }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 10, maxLength: 128 }
+        site_name: { type: string, maxLength: 64 }
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier: { type: string, description: 邮箱或用户名 }
+        password: { type: string }
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username: { type: string, minLength: 3, maxLength: 32 }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 10, maxLength: 128 }
+
+    User:
+      type: object
+      required: [id, username, email, role, status, quota_bytes, used_bytes]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [admin, member] }
+        status: { type: string, enum: [active, disabled] }
+        quota_bytes: { type: integer, description: "-1 表示不限制" }
+        used_bytes: { type: integer }
+        created_at: { type: string }
+        csrf_token:
+          type: string
+          description: 仅 GET /auth/me 在浏览器会话下返回，用于多标签页恢复 CSRF 令牌
+    UserEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/User" }
+    Session:
+      type: object
+      required: [csrf_token, user]
+      properties:
+        csrf_token: { type: string }
+        user: { $ref: "#/components/schemas/User" }
+    SessionEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Session" }
+
+    APIToken:
+      type: object
+      required: [id, name, token_prefix, scopes]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        token_prefix: { type: string }
+        scopes: { type: array, items: { type: string } }
+        created_at: { type: string }
+        last_used_at: { type: [string, "null"] }
+        expires_at: { type: [string, "null"] }
+        revoked_at: { type: [string, "null"] }
+    TokenListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/APIToken" } }
+    TokenCreateRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string, maxLength: 64 }
+        scopes:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [images:read, images:write, albums:read, albums:write, admin] }
+        expires_at: { type: [string, "null"] }
+    TokenCreatedEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            plain_token: { type: string, description: 仅此一次返回的完整明文 }
+            token: { $ref: "#/components/schemas/APIToken" }
+
+    CameraSummary:
+      type: [object, "null"]
+      description: 脱敏摄影参数（绝无 GPS / 序列号）
+      properties:
+        make: { type: string }
+        model: { type: string }
+        aperture: { type: string }
+        shutter: { type: string }
+        focal_length: { type: string }
+        iso: { type: integer }
+    VariantInfo:
+      type: object
+      required: [kind, mime_type, width, height, size_bytes, url]
+      properties:
+        kind: { type: string, enum: [orig, webp, thumb_400, preview_1200, avif] }
+        mime_type: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        size_bytes: { type: integer }
+        url: { type: string }
+    LinkSet:
+      type: object
+      required: [raw, markdown, html, bbcode]
+      properties:
+        raw: { type: string }
+        markdown: { type: string }
+        html: { type: string }
+        bbcode: { type: string }
+    Image:
+      type: object
+      required: [id, short_id, title, original_filename, slug_filename, visibility, format, width, height, size_bytes, created_at, variants, links, albums]
+      properties:
+        id: { type: string }
+        short_id: { type: string }
+        title: { type: string }
+        original_filename: { type: string }
+        slug_filename: { type: string }
+        visibility: { type: string, enum: [public, private] }
+        format: { type: string, enum: [jpeg, png, webp, avif, gif, heic] }
+        width: { type: integer }
+        height: { type: integer }
+        size_bytes: { type: integer, description: 物理占用（计入配额） }
+        sha256: { type: string }
+        dominant_color: { type: [string, "null"] }
+        camera_summary: { $ref: "#/components/schemas/CameraSummary" }
+        created_at: { type: string }
+        updated_at: { type: string }
+        deleted_at: { type: [string, "null"] }
+        purge_after: { type: [string, "null"] }
+        variants: { type: array, items: { $ref: "#/components/schemas/VariantInfo" } }
+        links: { $ref: "#/components/schemas/LinkSet" }
+        albums:
+          type: array
+          items:
+            type: object
+            properties:
+              short_id: { type: string }
+              name: { type: string }
+    ImageEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Image" }
+    ImageListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Image" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    TrashImage:
+      allOf:
+        - $ref: "#/components/schemas/Image"
+        - type: object
+          properties:
+            days_left: { type: integer, description: 距自动清理的剩余天数 }
+    TrashListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TrashImage" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    ImageUpdateRequest:
+      type: object
+      properties:
+        title: { type: string, maxLength: 255 }
+        visibility: { type: string, enum: [public, private] }
+    BatchRequest:
+      type: object
+      required: [action, short_ids]
+      properties:
+        action: { type: string, enum: [move_to_trash, restore, delete_permanently, set_visibility, assign_album, remove_from_album] }
+        short_ids: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+        visibility: { type: string, enum: [public, private] }
+        album_id: { type: [string, "null"], description: 目标相册 short_id（assign_album） }
+    BatchResult:
+      type: object
+      required: [processed, failed]
+      properties:
+        processed: { type: integer }
+        failed: { type: integer }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              short_id: { type: string }
+              code: { type: string }
+    BatchResultEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/BatchResult" }
+
+    AlbumSummary:
+      type: object
+      required: [id, short_id, name, visibility, image_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        short_id: { type: string }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        visibility: { type: string, enum: [public, private] }
+        image_count: { type: integer }
+        cover:
+          type: [object, "null"]
+          properties:
+            short_id: { type: string }
+            title: { type: string }
+            thumb_url: { type: string }
+        share_code: { type: [string, "null"] }
+        share_protected: { type: boolean }
+        share_expires_at: { type: [string, "null"] }
+        created_at: { type: string }
+        updated_at: { type: string }
+    AlbumEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/AlbumSummary" }
+    AlbumListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AlbumSummary" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    AlbumCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 128 }
+        description: { type: string, maxLength: 1024 }
+        visibility: { type: string, enum: [public, private], default: private }
+    AlbumUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 128 }
+        description: { type: string, maxLength: 1024 }
+        visibility: { type: string, enum: [public, private] }
+        cover_short_id: { type: [string, "null"] }
+        share:
+          type: [object, "null"]
+          description: "null 关闭分享；对象开启/更新分享"
+          properties:
+            enabled: { type: boolean }
+            password: { type: [string, "null"], description: 设置密码则受保护；null 移除密码 }
+            expires_at: { type: [string, "null"] }
+
+    ShareInfo:
+      type: object
+      required: [name, image_count, requires_password, locked]
+      properties:
+        name: { type: string }
+        description: { type: [string, "null"] }
+        image_count: { type: integer }
+        requires_password: { type: boolean }
+        locked: { type: boolean, description: 是否需要先解锁（未受保护恒为 false） }
+        expires_at: { type: [string, "null"] }
+        owner_username: { type: string }
+    ShareInfoEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/ShareInfo" }
+
+    S3Config:
+      type: object
+      properties:
+        endpoint: { type: string }
+        region: { type: string }
+        bucket: { type: string }
+        base_path: { type: string }
+        use_path_style: { type: boolean }
+        access_key_id: { type: string }
+    StoragePolicy:
+      type: object
+      required: [id, name, driver_type, is_default, max_file_bytes, allowed_mimes]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        driver_type: { type: string, enum: [local, s3] }
+        is_default: { type: boolean }
+        custom_domain: { type: [string, "null"] }
+        max_file_bytes: { type: integer }
+        allowed_mimes: { type: array, items: { type: string } }
+        s3:
+          allOf:
+            - $ref: "#/components/schemas/S3Config"
+            - type: object
+              properties:
+                has_secret: { type: boolean, description: 是否已配置 Secret（本身永不回显） }
+        local:
+          type: object
+          properties:
+            root: { type: string }
+    PolicyEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/StoragePolicy" }
+    PolicyListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/StoragePolicy" } }
+    PolicyUpsertRequest:
+      type: object
+      required: [name, driver_type]
+      properties:
+        name: { type: string, maxLength: 64 }
+        driver_type: { type: string, enum: [local, s3] }
+        is_default: { type: boolean, default: false }
+        custom_domain: { type: [string, "null"] }
+        max_file_bytes: { type: integer }
+        allowed_mimes: { type: array, items: { type: string } }
+        local:
+          type: object
+          properties:
+            root: { type: string, description: 数据目录下的相对路径 }
+        s3:
+          type: object
+          properties:
+            endpoint: { type: string }
+            region: { type: string, default: auto }
+            bucket: { type: string }
+            base_path: { type: string }
+            use_path_style: { type: boolean, default: false }
+            access_key_id: { type: string }
+            secret_access_key: { type: string, description: 仅写入，永不回显 }
+
+    AdminUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            last_login_at: { type: [string, "null"] }
+    AdminUserListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AdminUser" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    AdminUserUpdateRequest:
+      type: object
+      properties:
+        role: { type: string, enum: [admin, member] }
+        status: { type: string, enum: [active, disabled] }
+        quota_bytes: { type: integer, minimum: -1 }
+
+    Settings:
+      type: object
+      required: [site_name, registration_enabled, trash_retention_days, webp_quality, avif_enabled, keep_original]
+      properties:
+        site_name: { type: string }
+        registration_enabled: { type: boolean }
+        trash_retention_days: { type: integer }
+        webp_quality: { type: integer }
+        avif_enabled: { type: boolean }
+        keep_original: { type: boolean }
+    SettingsEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Settings" }
+    SettingsUpdateRequest:
+      type: object
+      properties:
+        site_name: { type: string }
+        registration_enabled: { type: boolean }
+        trash_retention_days: { type: integer, minimum: 1 }
+        webp_quality: { type: integer, minimum: 30, maximum: 100 }
+        avif_enabled: { type: boolean }
+        keep_original: { type: boolean }
+
+    AuditLog:
+      type: object
+      required: [id, action, actor_auth_type, created_at]
+      properties:
+        id: { type: string }
+        actor_id: { type: [string, "null"] }
+        actor_username: { type: [string, "null"] }
+        actor_auth_type: { type: string, enum: [session, api_token, anonymous] }
+        action: { type: string }
+        target_type: { type: [string, "null"] }
+        target_id: { type: [string, "null"] }
+        ip_address: { type: [string, "null"] }
+        created_at: { type: string }
+        detail: { type: [object, "null"] }
+    AuditLogListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AuditLog" } }
+        meta: { $ref: "#/components/schemas/Meta" }

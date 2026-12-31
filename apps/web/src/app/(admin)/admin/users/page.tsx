@@ -1,0 +1,272 @@
+"use client";
+
+import { Loader2, Search } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { toastError, toastSuccess } from "@/components/ui/toast";
+import * as api from "@/lib/api/client";
+import { formatBytes, formatRelativeTime } from "@/lib/format";
+import { t } from "@/lib/i18n/messages";
+import { queryClient } from "@/lib/query-client";
+import type { schemas } from "@/lib/api/client";
+
+type AdminUser = schemas["AdminUser"] & { last_login_at?: string | null };
+
+function invalidateUsers() {
+  void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+  void queryClient.invalidateQueries({ queryKey: ["session"] });
+}
+
+function QuotaDialog({
+  user,
+  onClose,
+}: {
+  user: AdminUser;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(String(user.quota_bytes));
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateUser(user.id, { quota_bytes: Number(value.trim()) }),
+    onSuccess: () => {
+      invalidateUsers();
+      toastSuccess(t("admin.usersSaved"));
+      onClose();
+    },
+    onError: (err) => toastError(err),
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {t("admin.usersQuotaEdit")} · {user.username}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-1.5 px-5">
+          <label htmlFor="quota-input" className="text-sm font-medium text-fg">
+            {t("admin.usersQuotaLabel")}
+          </label>
+          <Input
+            id="quota-input"
+            type="number"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={t("admin.usersQuotaPlaceholder")}
+            autoFocus
+          />
+          <p className="text-xs text-fg-secondary">
+            {user.quota_bytes < 0
+              ? `${t("common.unlimited")} · ${t("settings.quotaUsed", {
+                  used: formatBytes(user.used_bytes),
+                  total: "∞",
+                })}`
+              : t("settings.quotaUsed", {
+                  used: formatBytes(user.used_bytes),
+                  total: formatBytes(user.quota_bytes),
+                })}
+          </p>
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={save.isPending || !value.trim()}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending && (
+              <Loader2 size={16} strokeWidth={1.65} className="animate-spin" />
+            )}
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function AdminUsersPage() {
+  const [qInput, setQInput] = useState("");
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    const id = setTimeout(() => setQ(qInput.trim()), 300);
+    return () => clearTimeout(id);
+  }, [qInput]);
+
+  const usersQuery = useQuery({
+    queryKey: ["admin-users", q],
+    queryFn: () => api.listUsers({ q: q || undefined }),
+  });
+
+  const users = usersQuery.data?.data ?? [];
+
+  const patchUser = useMutation({
+    mutationFn: ({
+      id,
+      body,
+    }: {
+      id: string;
+      body: schemas["AdminUserUpdateRequest"];
+    }) => api.updateUser(id, body),
+    onSuccess: () => {
+      invalidateUsers();
+      toastSuccess(t("admin.usersSaved"));
+    },
+    onError: (err) => toastError(err),
+  });
+
+  const [quotaTarget, setQuotaTarget] = useState<AdminUser | null>(null);
+
+  return (
+    <div className="flex flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold text-fg">{t("admin.usersTitle")}</h1>
+        <div className="relative w-full sm:w-64">
+          <Search
+            size={16}
+            strokeWidth={1.65}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-secondary"
+          />
+          <Input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder={t("admin.usersSearchPlaceholder")}
+            className="pl-8"
+          />
+        </div>
+      </div>
+
+      {usersQuery.isPending ? (
+        <TableSkeleton rows={6} cols={5} />
+      ) : usersQuery.isError ? (
+        <ErrorState
+          error={usersQuery.error}
+          onRetry={() => void usersQuery.refetch()}
+        />
+      ) : users.length === 0 ? (
+        <EmptyState
+          icon={Search}
+          title={q ? t("gallery.emptySearchTitle") : t("common.none")}
+          description={q ? t("gallery.emptySearchDesc") : undefined}
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-md border border-border bg-surface">
+          <table className="w-full min-w-200 text-base">
+            <thead>
+              <tr className="border-b border-border text-left text-xs text-fg-secondary">
+                <th className="px-3 py-2 font-medium">{t("admin.usersUsername")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersEmail")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersRole")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersStatus")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersQuota")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersLastLogin")}</th>
+                <th className="px-3 py-2 font-medium">{t("common.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => (
+                <tr
+                  key={user.id}
+                  className="border-b border-border/60 last:border-b-0"
+                >
+                  <td className="px-3 py-2.5">
+                    <p className="text-sm font-medium text-fg">{user.username}</p>
+                    <p className="font-mono text-xs text-fg-secondary">
+                      {formatRelativeTime(user.created_at)}
+                    </p>
+                  </td>
+                  <td className="break-all px-3 py-2.5 font-mono text-xs text-fg-secondary">
+                    {user.email}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <Select
+                      value={user.role}
+                      onValueChange={(role) =>
+                        patchUser.mutate({
+                          id: user.id,
+                          body: { role: role as "admin" | "member" },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 w-24">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="admin">{t("settings.roleAdmin")}</SelectItem>
+                        <SelectItem value="member">{t("settings.roleMember")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <label className="flex items-center gap-2 text-sm text-fg-secondary">
+                      <Switch
+                        checked={user.status === "active"}
+                        onCheckedChange={(checked) =>
+                          patchUser.mutate({
+                            id: user.id,
+                            body: { status: checked ? "active" : "disabled" },
+                          })
+                        }
+                      />
+                      {user.status === "active"
+                        ? t("common.enabled")
+                        : t("common.disabled")}
+                    </label>
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-xs text-fg-secondary">
+                    {user.quota_bytes < 0
+                      ? t("common.unlimited")
+                      : formatBytes(user.quota_bytes)}
+                  </td>
+                  <td className="px-3 py-2.5 text-sm text-fg-secondary">
+                    {user.last_login_at
+                      ? formatRelativeTime(user.last_login_at)
+                      : t("common.never")}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setQuotaTarget(user)}
+                    >
+                      {t("admin.usersQuotaEdit")}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {quotaTarget && (
+        <QuotaDialog user={quotaTarget} onClose={() => setQuotaTarget(null)} />
+      )}
+    </div>
+  );
+}

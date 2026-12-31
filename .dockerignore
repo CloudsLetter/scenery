@@ -1,0 +1,21 @@
+.git
+.github
+node_modules
+**/node_modules
+.pnpm-store
+**/.next
+# A stale local static export must never leak into the image: the web stage
+# regenerates it and the server stage embeds that output.
+apps/web/out
+apps/server/bin
+apps/server/scenery
+data
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+docs/images
+*.log
+.DS_Store
+coverage*
