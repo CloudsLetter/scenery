@@ -1,4 +1,3 @@
-"use client";
 
 import { Toaster as SonnerToaster, toast } from "sonner";
 

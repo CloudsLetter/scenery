@@ -1,10 +1,6 @@
 import { SharePage } from "./share";
 
-/** 构建期占位入口（见 image/[shortId]/page.tsx 说明）。 */
-export function generateStaticParams() {
-  return [{ code: "_shell" }];
-}
-
+/** 懒加载路由入口；真实分享码由 React Router 参数 / pathname 解析。 */
 export default function Page() {
   return <SharePage />;
 }

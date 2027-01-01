@@ -1,7 +1,6 @@
-"use client";
 
 import { ImageOff, Plus, RefreshCw } from "lucide-react";
-import { redirect } from "next/navigation";
+import { Navigate } from "react-router-dom";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -47,14 +46,14 @@ import { ApiError } from "@/lib/api/errors";
  * 组件陈列页（仅开发环境视觉自检，生产构建访问即重定向）。
  */
 export default function StylePage() {
-  if (process.env.NODE_ENV === "production") {
-    redirect("/");
-  }
-
   const { preference, setPreference, resolved } = useTheme();
   const [switchOn, setSwitchOn] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [selectValue, setSelectValue] = useState("a");
+
+  if (!import.meta.env.DEV) {
+    return <Navigate replace to="/" />;
+  }
 
   return (
     <main className="mx-auto flex max-w-4xl flex-col gap-10 px-6 py-10">

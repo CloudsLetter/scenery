@@ -1,8 +1,7 @@
-"use client";
 
 import { KeyRound, Loader2 } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams } from "react-router-dom";
 import { Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -239,7 +238,7 @@ function CreateTokenDialog({
 }
 
 function TokensView() {
-  const searchParams = useSearchParams();
+  const [searchParams] = useSearchParams();
   const tokensQuery = useQuery({
     queryKey: ["tokens"],
     queryFn: () => api.listTokens(),

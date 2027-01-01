@@ -1,7 +1,7 @@
 /**
  * 强类型 API 客户端（唯一事实源：@scenery/api-contract 生成的 schema.d.ts）。
  *
- * - 同源相对路径（部署时 Go 服务同源挂载 /api/v1；dev 由 next.config 代理）。
+ * - 同源相对路径（部署时 Go 服务同源挂载 /api/v1；dev 由 Vite 代理）。
  * - Session Cookie 自动携带（credentials: same-origin 默认）。
  * - CSRF：登录 / 注册响应返回 csrf_token，存内存 + sessionStorage，
  *   变更请求（POST/PATCH/DELETE）携带 X-CSRF-Token；

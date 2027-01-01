@@ -1,8 +1,7 @@
-"use client";
 
 import { FolderPlus, LockKeyhole, Share2 } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -163,7 +162,7 @@ export default function AlbumsPage() {
           {albums.map((album) => (
             <Link
               key={album.short_id}
-              href={`/albums/${album.short_id}`}
+              to={`/albums/${album.short_id}`}
               className={cn(
                 "group flex flex-col gap-2 rounded-md border border-border bg-surface p-2 transition-colors duration-150",
                 "hover:border-fg-secondary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
@@ -171,7 +170,6 @@ export default function AlbumsPage() {
             >
               <div className="aspect-[4/3] w-full overflow-hidden rounded-sm bg-surface-subtle">
                 {album.cover?.thumb_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={album.cover.thumb_url}
                     alt={album.name}

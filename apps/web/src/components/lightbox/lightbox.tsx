@@ -1,4 +1,3 @@
-"use client";
 
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -183,7 +182,6 @@ export function Lightbox({ images, index, onIndexChange, onClose }: LightboxProp
           onPointerUp={onPointerUp}
         >
           {current && (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               key={current.shortId}
               src={current.previewUrl}

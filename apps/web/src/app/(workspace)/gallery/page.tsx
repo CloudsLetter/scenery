@@ -1,8 +1,7 @@
-"use client";
 
 import { ImageOff, SearchX } from "lucide-react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Suspense, useEffect, useState } from "react";
 import { Lightbox } from "@/components/lightbox/lightbox";
 import { Button } from "@/components/ui/button";
@@ -36,8 +35,8 @@ const FORMATS = ["jpeg", "png", "webp", "avif", "gif", "heic"] as const;
 type SortOption = "newest" | "oldest" | "largest";
 
 function GalleryView() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const urlQ = searchParams.get("q") ?? "";
 
   const [qInput, setQInput] = useState(urlQ);
@@ -298,7 +297,7 @@ function GalleryView() {
           <ImageGrid
             images={images}
             onOpenLightbox={setLightboxIndex}
-            onOpenDetail={(shortId) => router.push(`/image/${shortId}`)}
+            onOpenDetail={(shortId) => navigate(`/image/${shortId}`)}
             onTrash={(image) => setTrashTarget(image)}
             onTrashMany={() => void runBatch("move_to_trash")}
             onRename={(image) => {

@@ -1,8 +1,7 @@
-"use client";
 
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -31,7 +30,7 @@ type TrashImage = NonNullable<
 >[number];
 
 export default function TrashPage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const trashQuery = useInfiniteQuery({
     queryKey: ["trash"],
     queryFn: ({ pageParam }) =>
@@ -105,11 +104,10 @@ export default function TrashPage() {
               className="flex flex-col gap-1.5 rounded-md border border-border bg-surface p-1.5"
             >
               <button
-                onClick={() => router.push(`/image/${image.short_id}`)}
+                onClick={() => navigate(`/image/${image.short_id}`)}
                 className="relative aspect-[4/3] w-full overflow-hidden rounded-sm bg-surface-subtle"
                 aria-label={image.title || image.original_filename}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={pickThumbUrl(image.variants)}
                   alt={image.title || image.original_filename}

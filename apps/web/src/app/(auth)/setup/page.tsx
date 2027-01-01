@@ -1,7 +1,6 @@
-"use client";
 
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -14,7 +13,7 @@ import { t } from "@/lib/i18n/messages";
  * 首次运行初始化向导：bootstrap 显示已完成则直接跳登录。
  */
 export default function SetupPage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [checking, setChecking] = useState(true);
   const [bootstrapError, setBootstrapError] = useState<unknown>(null);
   const [completed, setCompleted] = useState(false);
@@ -34,7 +33,7 @@ export default function SetupPage() {
       .then((b) => {
         if (cancelled) return;
         if (b.setup_completed) {
-          router.replace("/login");
+          navigate("/login", { replace: true });
           return;
         }
         setSiteName(b.site_name ?? "Scenery");
@@ -46,7 +45,7 @@ export default function SetupPage() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [navigate]);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,11 +72,11 @@ export default function SetupPage() {
         site_name: siteName.trim() || undefined,
       });
       setCompleted(true);
-      router.replace("/login");
+      navigate("/login", { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "SETUP_COMPLETED") {
-          router.replace("/login");
+          navigate("/login", { replace: true });
           return;
         }
         setServerError(err.message);

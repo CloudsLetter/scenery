@@ -1,8 +1,6 @@
-"use client";
 
 import { Loader2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { queryClient } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
@@ -15,7 +13,7 @@ import { t } from "@/lib/i18n/messages";
  * 极简登录页：identifier + password；注册开放时提供注册切换。
  */
 export default function LoginPage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [setupDone, setSetupDone] = useState(true);
@@ -35,7 +33,7 @@ export default function LoginPage() {
         if (cancelled) return;
         setRegistrationOpen(b.registration_enabled);
         setSetupDone(b.setup_completed);
-        if (!b.setup_completed) router.replace("/setup");
+        if (!b.setup_completed) navigate("/setup", { replace: true });
       })
       .catch(() => {
         // bootstrap 失败时保持登录默认形态。
@@ -43,7 +41,7 @@ export default function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [navigate]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,7 +60,7 @@ export default function LoginPage() {
       // 并写入新会话，避免工作台立即被旧的 401 弹回 /login。
       queryClient.removeQueries({ queryKey: ["session"] });
       queryClient.setQueryData(["session"], session.user);
-      router.replace("/gallery");
+      navigate("/gallery", { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         // 注册开关关闭等 403 场景给出明确提示。
@@ -215,11 +213,11 @@ export default function LoginPage() {
           )}
           <div className="flex items-center gap-3">
             {!setupDone && (
-              <Link href="/setup" className="text-fg-secondary hover:text-fg">
+              <Link to="/setup" className="text-fg-secondary hover:text-fg">
                 {t("login.toSetup")}
               </Link>
             )}
-            <Link href="/" className="text-fg-secondary hover:text-fg">
+            <Link to="/" className="text-fg-secondary hover:text-fg">
               {t("login.backHome")}
             </Link>
           </div>

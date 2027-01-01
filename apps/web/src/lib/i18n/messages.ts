@@ -445,6 +445,11 @@ const zh = {
   "state.errorRetry": "重试",
   "state.empty": "空空如也",
 
+  // —— 404 ——
+  "notFound.title": "页面不存在",
+  "notFound.desc": "你访问的地址不存在，或已被移动。",
+  "notFound.backHome": "返回首页",
+
   // —— 角色格式 ——
   "role.admin": "管理员",
   "role.member": "成员",

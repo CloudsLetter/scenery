@@ -1,4 +1,3 @@
-"use client";
 
 import {
   ArrowLeft,
@@ -9,7 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { Lightbox } from "@/components/lightbox/lightbox";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -47,7 +46,7 @@ function invalidateAlbums() {
  */
 export function AlbumDetailPage() {
   const shortId = usePathSegment("albums");
-  const router = useRouter();
+  const navigate = useNavigate();
 
   const albumQuery = useQuery({
     queryKey: ["albums", "detail", shortId],
@@ -160,7 +159,7 @@ export function AlbumDetailPage() {
     mutationFn: () => api.deleteAlbum(shortId),
     onSuccess: () => {
       invalidateAlbums();
-      router.replace("/albums");
+      navigate("/albums", { replace: true });
     },
     onError: (err) => toastError(err),
   });
@@ -212,7 +211,7 @@ export function AlbumDetailPage() {
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
-          onClick={() => router.push("/albums")}
+          onClick={() => navigate("/albums")}
           className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-sm text-fg-secondary transition-colors duration-150 hover:bg-surface-subtle hover:text-fg"
         >
           <ArrowLeft size={16} strokeWidth={1.65} />
@@ -285,7 +284,6 @@ export function AlbumDetailPage() {
           <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3.5">
             <p className="text-sm font-medium text-fg">{t("albums.coverLabel")}</p>
             {album.cover?.thumb_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={album.cover.thumb_url}
                 alt={album.cover.title ?? album.name}
@@ -466,10 +464,10 @@ export function AlbumDetailPage() {
               <ImageGrid
                 images={images}
                 onOpenLightbox={setLightboxIndex}
-                onOpenDetail={(id) => router.push(`/image/${id}`)}
+                onOpenDetail={(id) => navigate(`/image/${id}`)}
                 onTrash={(image) => removeImage.mutate(image.short_id)}
                 trashLabel={t("albums.removeFromAlbum")}
-                onRename={(image) => router.push(`/image/${image.short_id}`)}
+                onRename={(image) => navigate(`/image/${image.short_id}`)}
               />
               {/* 封面选择层：点击设置封面角标。 */}
               <div className="pointer-events-none absolute inset-0" />
@@ -510,7 +508,6 @@ export function AlbumDetailPage() {
                     aria-label={img.title || img.original_filename}
                     title={t("albums.coverLabel")}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={pickThumbUrl(img.variants)}
                       alt=""

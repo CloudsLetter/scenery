@@ -1,4 +1,3 @@
-"use client";
 
 import { HardDrive, Loader2, Plus, Zap } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";

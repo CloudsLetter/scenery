@@ -1,4 +1,3 @@
-"use client";
 
 import {
   Check,
@@ -11,8 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
@@ -84,7 +82,7 @@ function CopyRow({
 }
 
 function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { user } = useSession();
   const enqueue = useUploadQueue((s) => s.enqueue);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -93,7 +91,7 @@ function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
   const handleFiles = useCallback(
     (files: File[]) => {
       if (!user) {
-        router.push("/login");
+        navigate("/login");
         return;
       }
       const images: File[] = [];
@@ -108,7 +106,7 @@ function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
       if (rejected > 0) toast.error(t("upload.invalidType", { n: rejected }));
       if (images.length > 0) enqueue(images);
     },
-    [user, enqueue, router],
+    [user, enqueue, navigate],
   );
 
   useEffect(() => {
@@ -149,7 +147,7 @@ function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
           {t("home.setupRequiredDesc")}
         </p>
         <Link
-          href="/setup"
+          to="/setup"
           className="inline-flex h-8 w-fit items-center rounded-sm bg-primary px-3 text-sm font-medium text-primary-fg transition-opacity duration-150 hover:opacity-90"
         >
           {t("home.goSetup")}
@@ -174,7 +172,7 @@ function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
         tabIndex={0}
         onClick={() => {
           if (!user) {
-            router.push("/login");
+            navigate("/login");
             return;
           }
           inputRef.current?.click();
@@ -183,7 +181,7 @@ function InstantUpload({ setupCompleted }: { setupCompleted?: boolean }) {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             if (!user) {
-              router.push("/login");
+              navigate("/login");
               return;
             }
             inputRef.current?.click();
@@ -263,7 +261,7 @@ export default function HomePage() {
 
   const [demoIndex, setDemoIndex] = useState(0);
   const demo = DEMO_PHOTOS[demoIndex];
-  // 渲染统一用相对路径，保证 SSR 与客户端首帧一致；复制时再补全绝对地址。
+  // 渲染统一用相对路径；复制时再补全绝对地址。
   const buildLinks = (url: string) => ({
     raw: url,
     markdown: `![${demo.name}](${url})`,
@@ -283,16 +281,16 @@ export default function HomePage() {
           </span>
           <nav className="flex items-center gap-3 text-sm">
             {user ? (
-              <Link href="/gallery" className="text-fg-secondary hover:text-fg">
+              <Link to="/gallery" className="text-fg-secondary hover:text-fg">
                 {t("home.heroCta")}
               </Link>
             ) : (
               <>
-                <Link href="/login" className="text-fg-secondary hover:text-fg">
+                <Link to="/login" className="text-fg-secondary hover:text-fg">
                   {t("login.submit")}
                 </Link>
                 <Link
-                  href="/login"
+                  to="/login"
                   className="rounded-sm bg-primary px-3 py-1.5 font-medium text-primary-fg transition-opacity duration-150 hover:opacity-90"
                 >
                   {t("home.heroCtaLogin")}
@@ -324,7 +322,7 @@ export default function HomePage() {
             </div>
             <div className="mt-2">
               <Link
-                href={user ? "/gallery" : "/login"}
+                to={user ? "/gallery" : "/login"}
                 className="inline-flex h-9 items-center rounded-sm bg-primary px-4 text-base font-medium text-primary-fg transition-opacity duration-150 hover:opacity-90"
               >
                 {user ? t("home.heroCta") : t("home.heroCtaLogin")}
@@ -377,7 +375,6 @@ export default function HomePage() {
                     i === demoIndex ? "border-accent" : "border-border hover:border-fg-secondary/40",
                   )}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={photo.file}
                     alt={photo.name}

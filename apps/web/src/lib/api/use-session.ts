@@ -1,7 +1,6 @@
-"use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { useCallback } from "react";
 import * as api from "./client";
 import { ApiError } from "./errors";
@@ -29,7 +28,7 @@ export function isProtectedPathname(pathname: string | null | undefined): boolea
  * 公开页可传 enabled:false 避免无意义请求，也避免把 401 写入共享缓存。
  */
 export function useSession(options?: { enabled?: boolean }) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const query = useQuery({
@@ -49,9 +48,8 @@ export function useSession(options?: { enabled?: boolean }) {
     api.clearCsrfToken();
     queryClient.setQueryData(["session"], () => null);
     queryClient.removeQueries({ queryKey: ["session"] });
-    router.push("/login");
-    router.refresh();
-  }, [queryClient, router]);
+    navigate("/login");
+  }, [queryClient, navigate]);
 
   const isAdmin = query.data?.role === "admin";
 

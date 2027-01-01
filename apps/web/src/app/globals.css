@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @import "../styles/tokens.css";
 
+/* 本地打包的可变字体（@fontsource-variable），注入字体族变量。 */
+:root {
+  --font-inter: "Inter Variable";
+  --font-jetbrains: "JetBrains Mono Variable";
+}
+
 /* 主题由 <html> 上的 .dark 类驱动（localStorage 持久化，见 lib/theme）。 */
 @custom-variant dark (&:where(.dark, .dark *));
 

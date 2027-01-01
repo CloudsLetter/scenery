@@ -1,4 +1,3 @@
-"use client";
 
 import { Loader2, LockKeyhole } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -61,7 +60,7 @@ export function SharePage() {
 
   // 初始：拉取分享元数据，决定展示形态（异步回调内 setState）。
   useEffect(() => {
-    // 静态导出下首帧 code 为空，等挂载后从路径解析出真实 code 再请求。
+    // 路由参数缺失时暂不请求，等待地址稳定。
     if (!code) return;
     let cancelled = false;
     (async () => {
@@ -318,7 +317,6 @@ export function SharePage() {
                 className="group flex flex-col gap-1.5 rounded-md border border-border bg-surface p-1.5 text-left transition-colors duration-150 hover:border-fg-secondary/40"
               >
                 <div className="aspect-[4/3] w-full overflow-hidden rounded-sm bg-surface-subtle">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={pickThumbUrl(img.variants)}
                     alt={img.title || img.original_filename}

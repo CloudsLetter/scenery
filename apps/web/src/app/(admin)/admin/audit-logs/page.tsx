@@ -1,4 +1,3 @@
-"use client";
 
 import { Loader2, Search } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";

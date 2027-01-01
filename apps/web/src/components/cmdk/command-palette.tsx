@@ -1,4 +1,3 @@
-"use client";
 
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -17,7 +16,7 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/lib/api/client";
 import { isProtectedPathname, useSession } from "@/lib/api/use-session";
@@ -45,8 +44,8 @@ interface Command {
 }
 
 export function CommandPalette() {
-  const router = useRouter();
-  const pathname = usePathname();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { user, isAdmin } = useSession({
     enabled: isProtectedPathname(pathname),
   });
@@ -111,20 +110,20 @@ export function CommandPalette() {
     const items: Command[] = [];
     if (user) {
       items.push(
-        { id: "nav:gallery", group: t("cmdk.groupNavigate"), label: t("nav.gallery"), icon: <ImageIcon size={16} strokeWidth={1.65} />, run: () => router.push("/gallery") },
-        { id: "nav:albums", group: t("cmdk.groupNavigate"), label: t("nav.albums"), icon: <Album size={16} strokeWidth={1.65} />, run: () => router.push("/albums") },
-        { id: "nav:trash", group: t("cmdk.groupNavigate"), label: t("nav.trash"), icon: <Trash2 size={16} strokeWidth={1.65} />, run: () => router.push("/trash") },
-        { id: "nav:tokens", group: t("cmdk.groupNavigate"), label: t("nav.tokens"), icon: <KeyRound size={16} strokeWidth={1.65} />, run: () => router.push("/tokens") },
-        { id: "nav:settings", group: t("cmdk.groupNavigate"), label: t("nav.settings"), icon: <Settings size={16} strokeWidth={1.65} />, run: () => router.push("/settings") },
+        { id: "nav:gallery", group: t("cmdk.groupNavigate"), label: t("nav.gallery"), icon: <ImageIcon size={16} strokeWidth={1.65} />, run: () => navigate("/gallery") },
+        { id: "nav:albums", group: t("cmdk.groupNavigate"), label: t("nav.albums"), icon: <Album size={16} strokeWidth={1.65} />, run: () => navigate("/albums") },
+        { id: "nav:trash", group: t("cmdk.groupNavigate"), label: t("nav.trash"), icon: <Trash2 size={16} strokeWidth={1.65} />, run: () => navigate("/trash") },
+        { id: "nav:tokens", group: t("cmdk.groupNavigate"), label: t("nav.tokens"), icon: <KeyRound size={16} strokeWidth={1.65} />, run: () => navigate("/tokens") },
+        { id: "nav:settings", group: t("cmdk.groupNavigate"), label: t("nav.settings"), icon: <Settings size={16} strokeWidth={1.65} />, run: () => navigate("/settings") },
       );
     }
 
     if (isAdmin) {
       items.push(
-        { id: "nav:admin-users", group: t("cmdk.groupNavigate"), label: t("nav.users"), icon: <User size={16} strokeWidth={1.65} />, run: () => router.push("/admin/users") },
-        { id: "nav:admin-storage", group: t("cmdk.groupNavigate"), label: t("nav.storage"), icon: <HardDrive size={16} strokeWidth={1.65} />, run: () => router.push("/admin/storage") },
-        { id: "nav:admin-settings", group: t("cmdk.groupNavigate"), label: t("nav.systemSettings"), icon: <SlidersHorizontal size={16} strokeWidth={1.65} />, run: () => router.push("/admin/settings") },
-        { id: "nav:admin-audit", group: t("cmdk.groupNavigate"), label: t("nav.auditLogs"), icon: <ScrollText size={16} strokeWidth={1.65} />, run: () => router.push("/admin/audit-logs") },
+        { id: "nav:admin-users", group: t("cmdk.groupNavigate"), label: t("nav.users"), icon: <User size={16} strokeWidth={1.65} />, run: () => navigate("/admin/users") },
+        { id: "nav:admin-storage", group: t("cmdk.groupNavigate"), label: t("nav.storage"), icon: <HardDrive size={16} strokeWidth={1.65} />, run: () => navigate("/admin/storage") },
+        { id: "nav:admin-settings", group: t("cmdk.groupNavigate"), label: t("nav.systemSettings"), icon: <SlidersHorizontal size={16} strokeWidth={1.65} />, run: () => navigate("/admin/settings") },
+        { id: "nav:admin-audit", group: t("cmdk.groupNavigate"), label: t("nav.auditLogs"), icon: <ScrollText size={16} strokeWidth={1.65} />, run: () => navigate("/admin/audit-logs") },
       );
     }
 
@@ -142,7 +141,7 @@ export function CommandPalette() {
         group: t("cmdk.groupActions"),
         label: t("cmdk.newToken"),
         icon: <KeyRound size={16} strokeWidth={1.65} />,
-        run: () => router.push("/tokens?create=1"),
+        run: () => navigate("/tokens?create=1"),
       });
     }
 
@@ -153,7 +152,7 @@ export function CommandPalette() {
         label: album.name,
         hint: album.short_id,
         icon: <Album size={16} strokeWidth={1.65} />,
-        run: () => router.push(`/albums/${album.short_id}`),
+        run: () => navigate(`/albums/${album.short_id}`),
       });
     }
 
@@ -165,12 +164,12 @@ export function CommandPalette() {
         hint: img.short_id,
         icon: <ImageIcon size={16} strokeWidth={1.65} />,
         thumb: pickThumbUrl(img.variants),
-        run: () => router.push(`/image/${img.short_id}`),
+        run: () => navigate(`/image/${img.short_id}`),
       });
     }
 
     return items;
-  }, [router, isAdmin, resolved, setPreference, user, imageSearch.data, albumSearch.data]);
+  }, [navigate, isAdmin, resolved, setPreference, user, imageSearch.data, albumSearch.data]);
 
   // 文本过滤：命令按标签匹配；图片结果已经 API 过滤。
   const filtered = useMemo(() => {
@@ -282,7 +281,6 @@ export function CommandPalette() {
                   )}
                 >
                   {cmd.thumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={cmd.thumb}
                       alt=""

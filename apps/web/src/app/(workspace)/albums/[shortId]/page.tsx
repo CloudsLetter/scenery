@@ -1,10 +1,6 @@
 import { AlbumDetailPage } from "./detail";
 
-/** 构建期占位入口（见 image/[shortId]/page.tsx 说明）。 */
-export function generateStaticParams() {
-  return [{ shortId: "_shell" }];
-}
-
+/** 懒加载路由入口；真实 shortId 由 React Router 参数 / pathname 解析。 */
 export default function Page() {
   return <AlbumDetailPage />;
 }

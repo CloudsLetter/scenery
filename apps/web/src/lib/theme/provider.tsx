@@ -1,4 +1,3 @@
-"use client";
 
 import {
   createContext,
@@ -53,9 +52,7 @@ function applyTheme(resolved: "light" | "dark") {
 }
 
 /**
- * 水合安全标记：SSR / 水合首帧恒为 false，水合完成后翻 true。
- * 依赖 localStorage / matchMedia 的 UI 渲染必须以它为闸门，
- * 避免水合不匹配（useSyncExternalStore 标准模式，无 effect setState）。
+ * 客户端挂载标记：纯 SPA 首帧即 true，保留以兼容依赖主题偏好的 UI 闸门。
  */
 export function useHydrated(): boolean {
   return useSyncExternalStore(
@@ -66,10 +63,9 @@ export function useHydrated(): boolean {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // 防闪烁内联脚本已先行设置 <html> 类；这里在水合完成后从
+  // 防闪烁内联脚本已先行设置 <html> 类；这里在挂载后从
   // localStorage / matchMedia 对齐一次（渲染期状态调整，无 effect
-  // setState）。SSR 与水合首帧渲染中性初始值；依赖主题状态的 UI
-  // 一律以 useHydrated 为闸门，因此不产生水合差异。
+  // setState）。依赖主题状态的 UI 以 useHydrated 为闸门。
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
   const [resolved, setResolved] = useState<"light" | "dark">("light");
   const [synced, setSynced] = useState(false);
@@ -83,7 +79,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }
 
   // 跟随系统：订阅系统主题变化（setState 仅出现在订阅回调内；
-  // 初始值已由上面的水合同步对齐 matchMedia）。
+  // 初始值已由上面的挂载同步对齐 matchMedia）。
   useEffect(() => {
     if (preference !== "system") return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");

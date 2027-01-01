@@ -1,4 +1,3 @@
-"use client";
 
 import {
   Copy,
@@ -173,7 +172,6 @@ export function ImageGrid({
                 )}
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden rounded-sm bg-surface-subtle">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={pickThumbUrl(image.variants)}
                     alt={image.title || image.original_filename}

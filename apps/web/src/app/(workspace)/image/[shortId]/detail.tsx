@@ -1,4 +1,3 @@
-"use client";
 
 import {
   ArrowLeft,
@@ -9,7 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { Lightbox } from "@/components/lightbox/lightbox";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
@@ -88,10 +87,9 @@ function MetaRow({ label, value }: { label: string; value: React.ReactNode }) {
  * 390px：上预览画布 + 下方流式内容。
  */
 export function ImageDetailPage() {
-  // 静态导出下首帧为 ""，enabled 关闭时 React Query 保持 pending，
-  // 走下方的骨架屏，与预渲染 HTML 一致。
+  // 路由参数缺失时 enabled 关闭，React Query 保持 pending，走骨架屏。
   const shortId = usePathSegment("image");
-  const router = useRouter();
+  const navigate = useNavigate();
 
   const imageQuery = useQuery({
     queryKey: ["images", "detail", shortId],
@@ -188,10 +186,10 @@ export function ImageDetailPage() {
       invalidate();
       if (permanent) {
         toast.success(t("image.deleted"), { duration: 1800 });
-        router.replace("/gallery");
+        navigate("/gallery", { replace: true });
       } else {
         toast.success(t("image.trashed"), { duration: 1800 });
-        router.replace("/gallery");
+        navigate("/gallery", { replace: true });
       }
     } catch (err) {
       toastError(err);
@@ -207,7 +205,7 @@ export function ImageDetailPage() {
       {/* 返回导航 + 标题编辑。 */}
       <div className="flex flex-wrap items-center gap-3">
         <button
-          onClick={() => router.push("/gallery")}
+          onClick={() => navigate("/gallery")}
           className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-sm text-fg-secondary transition-colors duration-150 hover:bg-surface-subtle hover:text-fg"
         >
           <ArrowLeft size={16} strokeWidth={1.65} />
@@ -227,7 +225,6 @@ export function ImageDetailPage() {
             className="checkerboard relative flex min-h-64 items-center justify-center overflow-hidden rounded-md border border-border"
             style={{ minHeight: "60vh" }}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewUrl}
               alt={image.title || image.original_filename}
@@ -429,7 +426,7 @@ export function ImageDetailPage() {
                 image.albums.map((album) => (
                   <button
                     key={album.short_id}
-                    onClick={() => router.push(`/albums/${album.short_id}`)}
+                    onClick={() => navigate(`/albums/${album.short_id}`)}
                     className="rounded-sm border border-border bg-surface px-2 py-1 text-sm text-fg transition-colors duration-150 hover:bg-surface-subtle"
                   >
                     {album.name}

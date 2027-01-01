@@ -1,4 +1,3 @@
-"use client";
 
 import {
   Album,
@@ -17,7 +16,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { isUnauthorized, useSession } from "@/lib/api/use-session";
 import { formatBytes, quotaPercent } from "@/lib/format";
@@ -57,14 +56,14 @@ function NavLink({
   item: NavItem;
   onNavigate?: () => void;
 }) {
-  const pathname = usePathname();
-  const router = useRouter();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
   const active =
     pathname === item.href || pathname.startsWith(`${item.href}/`);
   return (
     <button
       onClick={() => {
-        router.push(item.href);
+        navigate(item.href);
         onNavigate?.();
       }}
       className={cn(
@@ -184,8 +183,8 @@ function SidebarContent({
  */
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const { isLoading, isFetching, isError, error, user } = useSession();
-  const router = useRouter();
-  const pathname = usePathname();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { setPreference, resolved } = useTheme();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
@@ -196,9 +195,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (authLost) {
-      router.replace("/login");
+      navigate("/login", { replace: true });
     }
-  }, [authLost, router]);
+  }, [authLost, navigate]);
 
   // 路由变化时收起抽屉（渲染期状态调整）。
   const [lastPathname, setLastPathname] = useState(pathname);
@@ -233,7 +232,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const onSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchValue.trim();
-    router.push(q ? `/gallery?q=${encodeURIComponent(q)}` : "/gallery");
+    navigate(q ? `/gallery?q=${encodeURIComponent(q)}` : "/gallery");
   };
 
   return (

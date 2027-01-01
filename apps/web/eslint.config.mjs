@@ -1,12 +1,30 @@
-import coreWebVitals from "eslint-config-next/core-web-vitals";
-import nextTypescript from "eslint-config-next/typescript";
+import js from "@eslint/js";
+import reactHooks from "eslint-plugin-react-hooks";
+import globals from "globals";
+import tseslint from "typescript-eslint";
 
-const eslintConfig = [
+const eslintConfig = tseslint.config(
   {
-    ignores: [".next/**", "out/**", "next-env.d.ts", "node_modules/**"],
+    ignores: ["dist/**", "node_modules/**"],
   },
-  ...coreWebVitals,
-  ...nextTypescript,
+  {
+    files: ["**/*.{js,mjs}"],
+    ...js.configs.recommended,
+  },
+  ...tseslint.configs.recommended,
+  {
+    files: ["src/**/*.{ts,tsx}", "vite.config.ts", "scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+      },
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ...reactHooks.configs.flat.recommended,
+  },
   {
     rules: {
       // Emojis are never icons in this product (visual red line).
@@ -20,6 +38,6 @@ const eslintConfig = [
       ],
     },
   },
-];
+);
 
 export default eslintConfig;

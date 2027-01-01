@@ -1,6 +1,6 @@
 /**
  * 首帧防闪烁内联脚本（docs/DESIGN.md §2：主题三态 + localStorage 持久化）。
- * 必须在 <body> 首个节点同步执行，先于任何绘制。
+ * 由 vite.config.ts 的 transformIndexHtml 注入 index.html <head>，先于任何绘制。
  */
 export const THEME_STORAGE_KEY = "scenery-theme";
 

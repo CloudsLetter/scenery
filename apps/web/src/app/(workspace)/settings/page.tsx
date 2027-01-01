@@ -1,4 +1,3 @@
-"use client";
 
 import { useSession } from "@/lib/api/use-session";
 import { formatBytes, quotaPercent } from "@/lib/format";
