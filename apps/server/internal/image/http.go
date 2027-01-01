@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -50,6 +51,8 @@ func (h *Handlers) Sign() http.HandlerFunc       { return h.sign }
 func (h *Handlers) TrashList() http.HandlerFunc  { return h.trashList }
 func (h *Handlers) Restore() http.HandlerFunc    { return h.restore }
 
+const MaxUploadFileBytes = 100 * 1024 * 1024
+
 // ResolvePolicyForOwner exposes the policy used for an owner (the upload
 // handler needs the byte limit before parsing the multipart body).
 func (s *Service) ResolvePolicyForOwner(ctx context.Context, ownerID string) (*ent.StoragePolicy, error) {
@@ -73,10 +76,18 @@ func (h *Handlers) upload(w http.ResponseWriter, r *http.Request) {
 	for _, m := range policyRow.AllowedMimes {
 		allowed[m] = true
 	}
-	// Hard byte cap (policy limit + multipart overhead) before parsing.
-	r.Body = http.MaxBytesReader(w, r.Body, policyRow.MaxFileBytes+(128<<10))
+	limit := policyRow.MaxFileBytes
+	if limit <= 0 || limit > MaxUploadFileBytes {
+		limit = MaxUploadFileBytes
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
+		api.WriteError(w, r, api.ErrInvalid("上传请求必须为 multipart/form-data。"))
+		return
+	}
+	// Hard byte cap (policy limit + bounded multipart overhead) before parsing.
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(128<<10))
 
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			api.WriteError(w, r, api.ErrPayloadTooLarge("PAYLOAD_TOO_LARGE", "请求体超过大小上限。"))
@@ -87,6 +98,25 @@ func (h *Handlers) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 
+	form := r.MultipartForm
+	if len(form.File) != 1 || len(form.File["file"]) != 1 {
+		api.WriteError(w, r, api.ErrInvalid("上传表单必须且只能包含一个 file 字段。"))
+		return
+	}
+	for k, vals := range form.Value {
+		if k != "visibility" && k != "album_id" {
+			api.WriteError(w, r, api.ErrInvalid("上传表单包含不支持的字段。"))
+			return
+		}
+		if len(vals) > 1 {
+			api.WriteError(w, r, api.ErrInvalid("上传表单字段重复。"))
+			return
+		}
+		if len(vals[0]) > 128 {
+			api.WriteError(w, r, api.ErrInvalid("上传表单字段过长。"))
+			return
+		}
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		api.WriteError(w, r, api.ErrInvalid("缺少 file 字段。"))
@@ -103,7 +133,7 @@ func (h *Handlers) upload(w http.ResponseWriter, r *http.Request) {
 		Data:         file,
 		Visibility:   visibility,
 		AlbumShortID: albumID,
-		SizeLimit:    policyRow.MaxFileBytes,
+		SizeLimit:    limit,
 		AllowedMimes: allowed,
 	})
 	if err != nil {
@@ -115,7 +145,7 @@ func (h *Handlers) upload(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) list(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
-	images, next, hasMore, err := h.Service.List(r.Context(), ListQuery{
+	images, next, hasMore, total, err := h.Service.List(r.Context(), ListQuery{
 		OwnerID:      id.UserID,
 		Q:            r.URL.Query().Get("q"),
 		Format:       r.URL.Query().Get("format"),
@@ -135,13 +165,13 @@ func (h *Handlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{
 		"data": views,
-		"meta": map[string]any{"next_cursor": next, "has_more": hasMore},
+		"meta": map[string]any{"next_cursor": next, "has_more": hasMore, "total": total},
 	})
 }
 
 func (h *Handlers) trashList(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
-	images, next, hasMore, err := h.Service.List(r.Context(), ListQuery{
+	images, next, hasMore, total, err := h.Service.List(r.Context(), ListQuery{
 		OwnerID: id.UserID,
 		Trash:   true,
 		Cursor:  r.URL.Query().Get("cursor"),
@@ -165,7 +195,7 @@ func (h *Handlers) trashList(w http.ResponseWriter, r *http.Request) {
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{
 		"data": views,
-		"meta": map[string]any{"next_cursor": next, "has_more": hasMore},
+		"meta": map[string]any{"next_cursor": next, "has_more": hasMore, "total": total},
 	})
 }
 

@@ -6,6 +6,7 @@ package admin
 import (
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"scenery/server/internal/settings"
 	"scenery/server/internal/storage"
 	s3drv "scenery/server/internal/storage/s3"
+	"scenery/server/internal/vipsengine"
 )
 
 // Handlers implements the admin endpoints.
@@ -36,6 +38,7 @@ type Handlers struct {
 	Cfg      *config.Config
 	Settings *settings.Store
 	Registry *policy.Registry
+	Engine   vipsengine.Engine
 }
 
 // Route mounts the endpoints under an admin-guarded group.
@@ -50,6 +53,12 @@ func (h *Handlers) Route(r chi.Router) {
 	r.Get("/admin/settings", h.getSettings)
 	r.Patch("/admin/settings", h.updateSettings)
 	r.Get("/admin/audit-logs", h.listAuditLogs)
+}
+
+const maxPolicyFileBytes = 100 * 1024 * 1024
+
+func (h *Handlers) avifAvailable() bool {
+	return h.Engine != nil && h.Engine.Capabilities().AVIFAvailable()
 }
 
 // ---- storage policies -------------------------------------------------------
@@ -149,6 +158,9 @@ func (h *Handlers) buildPolicyRow(r *http.Request, req policyUpsert, existing *e
 	}
 	if req.CustomDomain != nil && *req.CustomDomain != "" && len(*req.CustomDomain) > 255 {
 		return api.ErrInvalid("自定义域名过长。")
+	}
+	if req.MaxFileBytes != nil && (*req.MaxFileBytes <= 0 || *req.MaxFileBytes > maxPolicyFileBytes) {
+		return api.ErrInvalid("单文件大小上限须为 1 字节至 100 MiB。")
 	}
 	return nil
 }
@@ -253,6 +265,9 @@ func (h *Handlers) createPolicy(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
+		if ent.IsConstraintError(err) {
+			err = api.ErrConflict("ALREADY_EXISTS", "策略名称已存在或默认策略冲突。")
+		}
 		api.WriteError(w, r, err)
 		return
 	}
@@ -317,6 +332,23 @@ func (h *Handlers) updatePolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			if existingRoot != localRoot {
 				api.WriteError(w, r, api.ErrConflict("STILL_REFERENCED", "仍有图片对象使用该策略，无法修改本地存储根目录。"))
+				return
+			}
+		}
+		if req.DriverType == "s3" && req.S3 != nil {
+			existing := s3drv.Config{}
+			if p.ConfigEncrypted != nil {
+				if raw, derr := storage.DecryptSecret(h.Cfg.SecretKey, *p.ConfigEncrypted); derr == nil {
+					_ = json.Unmarshal(raw, &existing)
+				}
+			}
+			changed := existing.Endpoint != req.S3.Endpoint ||
+				existing.Bucket != req.S3.Bucket ||
+				strings.Trim(existing.BasePath, "/") != strings.Trim(req.S3.BasePath, "/") ||
+				existing.UsePathStyle != req.S3.UsePathStyle ||
+				existing.Region != req.S3.Region
+			if changed {
+				api.WriteError(w, r, api.ErrConflict("STILL_REFERENCED", "仍有图片对象使用该策略，无法修改 S3 寻址参数（endpoint/bucket/base_path/use_path_style/region）。"))
 				return
 			}
 		}
@@ -394,6 +426,9 @@ func (h *Handlers) updatePolicy(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
+		if ent.IsConstraintError(err) {
+			err = api.ErrConflict("ALREADY_EXISTS", "策略名称已存在或默认策略冲突。")
+		}
 		api.WriteError(w, r, err)
 		return
 	}
@@ -402,7 +437,11 @@ func (h *Handlers) updatePolicy(w http.ResponseWriter, r *http.Request) {
 		ActorID: id.UserID, ActorAuthType: audit.AuthSession,
 		Action: audit.ActionPolicyUpdated, TargetType: "policy", TargetID: p.ID,
 	})
-	after, _ := h.DB.StoragePolicy.Get(r.Context(), p.ID)
+	after, err := h.DB.StoragePolicy.Get(r.Context(), p.ID)
+	if err != nil {
+		api.WriteError(w, r, err)
+		return
+	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"data": policyDTO(after)})
 }
 
@@ -417,6 +456,15 @@ func (h *Handlers) deletePolicy(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
+	total, err := h.DB.StoragePolicy.Query().Count(r.Context())
+	if err != nil {
+		api.WriteError(w, r, err)
+		return
+	}
+	if total <= 1 {
+		api.WriteError(w, r, api.ErrConflict("LAST_POLICY", "系统至少需要保留一个存储策略，不能删除最后一个策略。"))
+		return
+	}
 	if refs, _ := h.DB.Blob.Query().Where(blob.StoragePolicyID(p.ID)).Count(r.Context()); refs > 0 {
 		api.WriteError(w, r, api.ErrConflict("STILL_REFERENCED", "仍有图片对象使用该策略，无法删除。"))
 		return
@@ -426,10 +474,8 @@ func (h *Handlers) deletePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.IsDefault {
-		if others, _ := h.DB.StoragePolicy.Query().Where(storagepolicy.IDNEQ(p.ID)).Count(r.Context()); others > 0 {
-			api.WriteError(w, r, api.ErrConflict("DEFAULT_REQUIRED", "不能删除当前默认策略，请先切换默认策略。"))
-			return
-		}
+		api.WriteError(w, r, api.ErrConflict("DEFAULT_REQUIRED", "不能删除当前默认策略，请先切换默认策略。"))
+		return
 	}
 	if _, err := h.DB.StoragePolicy.Delete().Where(storagepolicy.ID(p.ID)).Exec(r.Context()); err != nil {
 		api.WriteError(w, r, err)
@@ -634,6 +680,7 @@ func (h *Handlers) getSettings(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
+	all["avif_available"] = h.avifAvailable()
 	api.WriteJSON(w, http.StatusOK, map[string]any{"data": all})
 }
 
@@ -693,9 +740,36 @@ func (h *Handlers) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.AVIFEnabled != nil {
+		if *req.AVIFEnabled && !h.avifAvailable() {
+			api.WriteError(w, r, api.NewError(http.StatusBadRequest, "AVIF_UNAVAILABLE", "当前运行环境的 libvips 不支持 AVIF 编解码，无法开启 AVIF 变体。"))
+			return
+		}
+		if *req.AVIFEnabled {
+			// Enabling AVIF requires the default policy to accept image/avif.
+			if p, err := h.DB.StoragePolicy.Query().Where(storagepolicy.IsDefault(true)).Only(r.Context()); err == nil {
+				has := false
+				for _, m := range p.AllowedMimes {
+					if m == "image/avif" {
+						has = true
+						break
+					}
+				}
+				if !has {
+					mimes := append(append([]string{}, p.AllowedMimes...), "image/avif")
+					if _, err := p.Update().SetAllowedMimes(mimes).Save(r.Context()); err != nil {
+						api.WriteError(w, r, err)
+						return
+					}
+					slog.Info("avif enabled: added image/avif to default policy", "policy", p.Name)
+				}
+			}
+		}
 		if err := apply(settings.KeyAVIFEnabled, *req.AVIFEnabled); err != nil {
 			api.WriteError(w, r, err)
 			return
+		}
+		if !*req.AVIFEnabled {
+			slog.Info("avif disabled: uploads still honor policy allowed_mimes")
 		}
 	}
 	if req.KeepOriginal != nil {
@@ -709,6 +783,7 @@ func (h *Handlers) updateSettings(w http.ResponseWriter, r *http.Request) {
 		Action: audit.ActionSettingsUpdated, TargetType: "settings",
 	})
 	all, _ := h.Settings.All(r.Context())
+	all["avif_available"] = h.avifAvailable()
 	api.WriteJSON(w, http.StatusOK, map[string]any{"data": all})
 }
 
@@ -771,6 +846,23 @@ func (h *Handlers) listAuditLogs(w http.ResponseWriter, r *http.Request) {
 	if hasMore {
 		rows = rows[:limit]
 	}
+	actorIDs := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, l := range rows {
+		if l.ActorID != nil && !seen[*l.ActorID] {
+			seen[*l.ActorID] = true
+			actorIDs = append(actorIDs, *l.ActorID)
+		}
+	}
+	usernames := map[string]string{}
+	if len(actorIDs) > 0 {
+		users, uerr := h.DB.User.Query().Where(user.IDIn(actorIDs...)).All(r.Context())
+		if uerr == nil {
+			for _, u := range users {
+				usernames[u.ID] = u.Username
+			}
+		}
+	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, l := range rows {
 		dto := map[string]any{
@@ -784,8 +876,10 @@ func (h *Handlers) listAuditLogs(w http.ResponseWriter, r *http.Request) {
 			"detail":          l.DetailJSON,
 		}
 		if l.ActorID != nil {
-			if u, err := h.DB.User.Get(r.Context(), *l.ActorID); err == nil {
-				dto["actor_username"] = u.Username
+			if name, ok := usernames[*l.ActorID]; ok {
+				dto["actor_username"] = name
+			} else {
+				dto["actor_username"] = nil
 			}
 		} else {
 			dto["actor_username"] = nil

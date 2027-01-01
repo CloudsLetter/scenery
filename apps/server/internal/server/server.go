@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -44,17 +45,20 @@ func New(d Deps) http.Handler {
 	admin.SetSecretKey(d.Cfg.SecretKey)
 
 	authHandlers := &auth.Handlers{
-		DB:         d.DB,
-		Sessions:   sessions,
-		Settings:   store,
-		Log:        d.Log,
-		TrustProxy: d.Cfg.TrustProxy,
+		DB:             d.DB,
+		Sessions:       sessions,
+		Settings:       store,
+		Log:            d.Log,
+		TrustProxy:     d.Cfg.TrustProxy,
+		TrustProxyHops: d.Cfg.TrustProxyHops,
 	}
 	systemHandlers := &system.Handlers{
-		DB:         d.DB,
-		Settings:   store,
-		Guard:      guard,
-		TrustProxy: d.Cfg.TrustProxy,
+		DB:             d.DB,
+		Settings:       store,
+		Guard:          guard,
+		Engine:         d.Engine,
+		TrustProxy:     d.Cfg.TrustProxy,
+		TrustProxyHops: d.Cfg.TrustProxyHops,
 	}
 
 	imageService := &image.Service{
@@ -62,6 +66,7 @@ func New(d Deps) http.Handler {
 		Engine:   d.Engine,
 		Settings: store,
 		Registry: registry,
+		TempDir:  d.Cfg.DataDir,
 	}
 	imageHandlers := &image.Handlers{
 		Service:  imageService,
@@ -80,6 +85,7 @@ func New(d Deps) http.Handler {
 		Cfg:      d.Cfg,
 		Settings: store,
 		Registry: registry,
+		Engine:   d.Engine,
 	}
 	deliveryHandlers := &delivery.Handler{
 		DB:       d.DB,
@@ -91,12 +97,16 @@ func New(d Deps) http.Handler {
 	loginLimiter := api.NewRateLimiter(10)
 	unlockLimiter := api.NewRateLimiter(10)
 	uploadLimiter := api.NewRateLimiter(60)
-	ip := func(r *http.Request) string { return api.ClientIP(r, d.Cfg.TrustProxy) }
+	registerLimiter := api.NewRateLimiter(5)
+	setupLimiter := api.NewRateLimiter(5)
+	ip := func(r *http.Request) string {
+		return api.ClientIP(r, d.Cfg.TrustProxy, d.Cfg.TrustProxyHops)
+	}
 	user := func(r *http.Request) string {
 		if id := auth.FromContext(r.Context()); id != nil {
 			return id.UserID
 		}
-		return api.ClientIP(r, d.Cfg.TrustProxy)
+		return api.ClientIP(r, d.Cfg.TrustProxy, d.Cfg.TrustProxyHops)
 	}
 
 	allowedOrigins := strings.Split(os.Getenv("SCENERY_ALLOWED_ORIGINS"), ",")
@@ -105,6 +115,7 @@ func New(d Deps) http.Handler {
 	r.Use(api.AssignRequestID)
 	r.Use(api.Logger(d.Log))
 	r.Use(api.Recover(d.Log))
+	r.Use(api.Timeouts(d.Cfg.ReadTimeout, d.Cfg.WriteTimeout, 10*time.Minute))
 	r.Use(api.CORS(allowedOrigins))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -115,14 +126,14 @@ func New(d Deps) http.Handler {
 	// needs identity resolution so private images remain visible to their
 	// owner/admin session or bearer token.
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Resolve(sessions, d.DB.Client))
+		r.Use(auth.Resolve(sessions, d.DB.Client, d.Cfg.TrustProxy))
 		deliveryHandlers.Route(r)
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Attach identity (session or bearer) and CSRF guard for the whole
 		// API surface; both no-op on anonymous requests.
-		r.Use(auth.Resolve(sessions, d.DB.Client))
+		r.Use(auth.Resolve(sessions, d.DB.Client, d.Cfg.TrustProxy))
 		// CSRF applies to every state-changing request except the endpoints
 		// that establish a new session (login/register/setup): a browser that
 		// still carries an old session cookie must be able to sign in again.
@@ -142,9 +153,10 @@ func New(d Deps) http.Handler {
 		})
 		r.Use(setupGate(guard, d.Cfg.TrustProxy))
 
+		systemHandlers.SetupLimiter = setupLimiter
 		systemHandlers.Route(r)
 		r.With(loginLimiter.Middleware(ip)).Post("/auth/login", authHandlers.Login())
-		r.Post("/auth/register", authHandlers.Register())
+		r.With(registerLimiter.Middleware(ip)).Post("/auth/register", authHandlers.Register())
 		r.Post("/auth/logout", authHandlers.Logout())
 		r.Get("/auth/me", authHandlers.Me())
 

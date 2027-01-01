@@ -48,8 +48,8 @@ func TestMigrateIdempotent(t *testing.T) {
 		`SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 1 {
-		t.Fatalf("expected 1 recorded migration, got %d", versions)
+	if versions != 2 {
+		t.Fatalf("expected 2 recorded migrations, got %d", versions)
 	}
 }
 

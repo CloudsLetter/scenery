@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"scenery/server/ent"
@@ -17,11 +18,68 @@ import (
 
 // Handlers implements the auth endpoints.
 type Handlers struct {
-	DB         *db.DB
-	Sessions   *Manager
-	Settings   *settings.Store
-	Log        *slog.Logger
-	TrustProxy bool
+	DB             *db.DB
+	Sessions       *Manager
+	Settings       *settings.Store
+	Log            *slog.Logger
+	TrustProxy     bool
+	TrustProxyHops int
+
+	loginFailures loginFailureTracker
+}
+
+// loginFailureTracker implements identifier+IP failure backoff for login.
+type loginFailureTracker struct {
+	mu     sync.Mutex
+	states map[string]*loginFailState
+}
+
+type loginFailState struct {
+	count       int
+	lockedUntil time.Time
+}
+
+const (
+	loginMaxFailures = 5
+	loginLockout     = time.Minute
+)
+
+func (t *loginFailureTracker) locked(key string) (bool, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.states[key]
+	if st == nil || !time.Now().UTC().Before(st.lockedUntil) {
+		return false, 0
+	}
+	remaining := int(time.Until(st.lockedUntil).Seconds())
+	if remaining < 1 {
+		remaining = 1
+	}
+	return true, remaining
+}
+
+func (t *loginFailureTracker) record(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.states == nil {
+		t.states = map[string]*loginFailState{}
+	}
+	st := t.states[key]
+	if st == nil {
+		st = &loginFailState{}
+		t.states[key] = st
+	}
+	st.count++
+	if st.count >= loginMaxFailures {
+		st.lockedUntil = time.Now().UTC().Add(loginLockout)
+		st.count = 0
+	}
+}
+
+func (t *loginFailureTracker) clear(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.states, key)
 }
 
 // UserDTO is the public user representation.
@@ -66,15 +124,25 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, api.ErrInvalid("请求体不是合法 JSON。"))
 		return
 	}
-	ip := api.ClientIP(r, h.trustProxy())
+	ip := api.ClientIP(r, h.trustProxy(), h.TrustProxyHops)
 	ua := r.UserAgent()
 
 	identifier := strings.TrimSpace(req.Identifier)
+	failureKey := strings.ToLower(identifier) + "|" + ip
+	if locked, retry := h.loginFailures.locked(failureKey); locked {
+		api.RetryAfterHeader(w, retry)
+		api.WriteError(w, r, api.NewError(http.StatusTooManyRequests, "RATE_LIMITED", "登录失败次数过多，请稍后再试。"))
+		return
+	}
 	emailIdent := strings.ToLower(identifier)
 	u, err := h.DB.User.Query().
 		Where(user.Or(user.Email(emailIdent), user.Username(identifier))).
 		Only(r.Context())
 	if ent.IsNotFound(err) {
+		// Constant-work dummy verify: unknown accounts cost the same Argon2id
+		// time as existing ones (no username enumeration side channel).
+		_, _ = VerifyPassword(req.Password, dummyEncodedHash)
+		h.loginFailures.record(failureKey)
 		audit.Write(r.Context(), h.DB.Client, audit.Entry{
 			ActorAuthType: audit.AuthAnon, Action: audit.ActionLoginFailed,
 			IP: ip, UserAgent: ua,
@@ -90,6 +158,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 
 	ok, err := VerifyPassword(req.Password, u.PasswordHash)
 	if err != nil || !ok {
+		h.loginFailures.record(failureKey)
 		audit.Write(r.Context(), h.DB.Client, audit.Entry{
 			ActorID: u.ID, ActorAuthType: audit.AuthAnon, Action: audit.ActionLoginFailed,
 			IP: ip, UserAgent: ua,
@@ -98,6 +167,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, api.ErrUnauthorized("邮箱/用户名或密码不正确。"))
 		return
 	}
+	h.loginFailures.clear(failureKey)
 	if u.Status != "active" {
 		audit.Write(r.Context(), h.DB.Client, audit.Entry{
 			ActorID: u.ID, ActorAuthType: audit.AuthAnon, Action: audit.ActionLoginFailed,
@@ -118,7 +188,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		h.Log.Warn("update last_login_at failed", "err", err)
 	}
 
-	SetCookie(w, r, s.Token, s.ExpiresAt)
+	SetCookie(w, r, s.Token, s.ExpiresAt, h.trustProxy())
 	audit.Write(r.Context(), h.DB.Client, audit.Entry{
 		ActorID: u.ID, ActorAuthType: audit.AuthSession, Action: audit.ActionLogin,
 		IP: ip, UserAgent: ua,
@@ -147,7 +217,7 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, api.ErrInvalid(err.Error()))
 		return
 	}
-	ip := api.ClientIP(r, h.trustProxy())
+	ip := api.ClientIP(r, h.trustProxy(), h.TrustProxyHops)
 	audit.Write(r.Context(), h.DB.Client, audit.Entry{
 		ActorID: u.ID, ActorAuthType: audit.AuthSession, Action: audit.ActionRegister,
 		IP: ip, UserAgent: r.UserAgent(),
@@ -158,7 +228,7 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
-	SetCookie(w, r, s.Token, s.ExpiresAt)
+	SetCookie(w, r, s.Token, s.ExpiresAt, h.trustProxy())
 	api.WriteJSON(w, http.StatusCreated, map[string]any{"data": sessionDTO{CSRFToken: s.CSRFToken, User: ToUserDTO(u)}})
 }
 
@@ -172,10 +242,10 @@ func (h *Handlers) logout(w http.ResponseWriter, r *http.Request) {
 		}
 		audit.Write(r.Context(), h.DB.Client, audit.Entry{
 			ActorID: id.UserID, ActorAuthType: audit.AuthSession, Action: audit.ActionLogout,
-			IP: api.ClientIP(r, h.trustProxy()), UserAgent: r.UserAgent(),
+			IP: api.ClientIP(r, h.trustProxy(), h.TrustProxyHops), UserAgent: r.UserAgent(),
 		})
 	}
-	ClearCookie(w, r)
+	ClearCookie(w, r, h.trustProxy())
 	api.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]bool{"ok": true}})
 }
 

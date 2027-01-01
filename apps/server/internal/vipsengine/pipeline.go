@@ -3,34 +3,52 @@ package vipsengine
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/davidbyttow/govips/v2/vips"
 )
 
-// Process runs the full sanitize pipeline:
-// header probe → extract sanitized shooting params → autorotate (bake EXIF
-// orientation into pixels) → strip ALL private metadata (EXIF/XMP/IPTC/GPS/
-// embedded thumbnails) → render variants.
+// Process runs the full sanitize pipeline for an in-memory buffer.
 func (e *Vips) Process(data []byte, opts Options) (*ProcessResult, error) {
-	if opts.WebPQuality <= 0 || opts.WebPQuality > 100 {
-		opts.WebPQuality = 82
-	}
-
-	// Pure-Go header gate before any decode.
-	if _, err := e.Probe(data); err != nil {
-		return nil, err
-	}
-
-	img, fi, err := e.load(data)
+	fi, err := e.Probe(data)
 	if err != nil {
 		return nil, err
 	}
-	defer img.Close()
-
+	// Acquire the global decode/encode slot before touching libvips so the
+	// loader itself is concurrency-bounded.
 	release := e.acquire()
 	defer release()
+	img, loaded, err := e.load(data, fi.Frames)
+	if err != nil {
+		return nil, err
+	}
+	return e.finish(img, loaded, data, "", opts)
+}
+
+// ProcessFile runs the same pipeline from an on-disk temp file. libvips
+// streams the compressed source directly (LoadImageFromFileDirect) instead of
+// buffering the whole upload in Go memory.
+func (e *Vips) ProcessFile(path string, opts Options) (*ProcessResult, error) {
+	fi, err := e.ProbeFile(path)
+	if err != nil {
+		return nil, err
+	}
+	release := e.acquire()
+	defer release()
+	img, loaded, err := e.loadFile(path, fi.Frames)
+	if err != nil {
+		return nil, err
+	}
+	return e.finish(img, loaded, nil, path, opts)
+}
+
+func (e *Vips) finish(img *vips.ImageRef, fi FormatInfo, raw []byte, rawPath string, opts Options) (*ProcessResult, error) {
+	defer img.Close()
+	if opts.WebPQuality <= 0 || opts.WebPQuality > 100 {
+		opts.WebPQuality = 82
+	}
 
 	animated := fi.Frames > 1
 
@@ -103,7 +121,13 @@ func (e *Vips) Process(data []byte, opts Options) (*ProcessResult, error) {
 
 	// 8. Sanitized original per retention policy.
 	if opts.KeepOriginal {
-		if res.Original, err = sanitizedOriginal(data, img, fi, orientation); err != nil {
+		if raw == nil {
+			raw, err = os.ReadFile(rawPath)
+			if err != nil {
+				return nil, fmt.Errorf("read original: %w", err)
+			}
+		}
+		if res.Original, err = sanitizedOriginal(raw, img, fi, orientation); err != nil {
 			return nil, fmt.Errorf("sanitize original: %w", err)
 		}
 	}

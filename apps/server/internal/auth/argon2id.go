@@ -22,6 +22,17 @@ const (
 	argonSaltLen = 16
 )
 
+// dummyEncodedHash has the same Argon2id parameters as real hashes and is
+// verified for unknown accounts so login timing does not reveal whether an
+// identifier exists.
+var dummyEncodedHash = func() string {
+	h, err := HashPassword("scenery-dummy-password")
+	if err != nil {
+		return ""
+	}
+	return h
+}()
+
 // HashPassword derives the Argon2id encoded hash.
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, argonSaltLen)

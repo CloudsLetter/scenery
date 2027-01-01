@@ -3,6 +3,7 @@
 package album
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/rand"
 	"net/http"
@@ -67,7 +68,10 @@ func (h *Handlers) list(w http.ResponseWriter, r *http.Request) {
 	// Membership counts in one pass, excluding images sitting in the trash.
 	counts := map[string]int{}
 	if links, err := h.DB.AlbumImage.Query().
-		Where(albumimage.HasImageWith(entimage.DeletedAtIsNil())).
+		Where(
+			albumimage.HasImageWith(entimage.DeletedAtIsNil()),
+			albumimage.HasAlbumWith(album.OwnerIDEQ(id.UserID)),
+		).
 		All(r.Context()); err == nil {
 		for _, link := range links {
 			counts[link.AlbumID]++
@@ -106,7 +110,7 @@ func dtoFor(a *ent.Album, count int) map[string]any {
 	} else {
 		dto["share_expires_at"] = nil
 	}
-	if cov := a.Edges.CoverImage; cov != nil {
+	if cov := a.Edges.CoverImage; cov != nil && cov.DeletedAt == nil {
 		thumb := ""
 		if b := cov.Edges.Blob; b != nil {
 			thumb = "/i/" + cov.ShortID + "/" + cov.SlugFilename + "?v=thumb"
@@ -163,17 +167,131 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateRequest struct {
-	Name         *string   `json:"name"`
-	Description  *string   `json:"description"`
-	Visibility   *string   `json:"visibility"`
-	CoverShortID *string   `json:"cover_short_id"`
-	Share        *shareCfg `json:"share"`
+	Name             *string
+	Description      *string
+	ClearDescription bool
+	Visibility       *string
+	CoverShortID     *string
+	ClearCover       bool
+	Share            *shareCfg
+	ShareSet         bool
+}
+
+// UnmarshalJSON distinguishes missing fields from explicit JSON null/empty
+// values for description, cover and share (P1-5 contract semantics).
+func (r *updateRequest) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	isNull := func(b json.RawMessage) bool {
+		return bytes.Equal(bytes.TrimSpace(b), []byte("null"))
+	}
+	if v, ok := raw["name"]; ok && !isNull(v) {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return err
+		}
+		r.Name = &s
+	}
+	if v, ok := raw["description"]; ok {
+		if isNull(v) {
+			r.ClearDescription = true
+		} else {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+			if s == "" {
+				r.ClearDescription = true
+			} else {
+				r.Description = &s
+			}
+		}
+	}
+	if v, ok := raw["visibility"]; ok && !isNull(v) {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return err
+		}
+		r.Visibility = &s
+	}
+	if v, ok := raw["cover_short_id"]; ok {
+		if isNull(v) {
+			r.ClearCover = true
+		} else {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+			if s == "" {
+				r.ClearCover = true
+			} else {
+				r.CoverShortID = &s
+			}
+		}
+	}
+	if v, ok := raw["share"]; ok {
+		r.ShareSet = true
+		if !isNull(v) {
+			var cfg shareCfg
+			if err := json.Unmarshal(v, &cfg); err != nil {
+				return err
+			}
+			r.Share = &cfg
+		}
+	}
+	return nil
 }
 
 type shareCfg struct {
-	Enabled   *bool   `json:"enabled"`
-	Password  *string `json:"password"`
-	ExpiresAt *string `json:"expires_at"`
+	Enabled     *bool
+	Password    *string
+	PasswordSet bool
+	ExpiresAt   *string
+	ExpiresSet  bool
+}
+
+func (s *shareCfg) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	isNull := func(b json.RawMessage) bool {
+		return bytes.Equal(bytes.TrimSpace(b), []byte("null"))
+	}
+	if v, ok := raw["enabled"]; ok && !isNull(v) {
+		var b bool
+		if err := json.Unmarshal(v, &b); err != nil {
+			return err
+		}
+		s.Enabled = &b
+	}
+	if v, ok := raw["password"]; ok {
+		s.PasswordSet = true
+		if isNull(v) {
+			s.Password = nil
+		} else {
+			var p string
+			if err := json.Unmarshal(v, &p); err != nil {
+				return err
+			}
+			s.Password = &p
+		}
+	}
+	if v, ok := raw["expires_at"]; ok {
+		s.ExpiresSet = true
+		if isNull(v) {
+			s.ExpiresAt = nil
+		} else {
+			var e string
+			if err := json.Unmarshal(v, &e); err != nil {
+				return err
+			}
+			s.ExpiresAt = &e
+		}
+	}
+	return nil
 }
 
 func (h *Handlers) update(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +315,13 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) {
 		}
 		upd = upd.SetName(*req.Name)
 	}
-	if req.Description != nil {
+	if req.ClearDescription {
+		upd = upd.ClearDescription()
+	} else if req.Description != nil {
+		if len(*req.Description) > 1024 {
+			api.WriteError(w, r, api.ErrInvalid("相册描述过长。"))
+			return
+		}
 		upd = upd.SetDescription(*req.Description)
 	}
 	if req.Visibility != nil {
@@ -207,34 +331,33 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) {
 		}
 		upd = upd.SetVisibility(album.Visibility(*req.Visibility))
 	}
-	if req.CoverShortID != nil {
-		if *req.CoverShortID == "" {
-			upd = upd.ClearCoverImageID()
-		} else {
-			img, err := h.DB.Image.Query().
-				Where(entimage.ShortIDEQ(*req.CoverShortID), entimage.OwnerIDEQ(id.UserID)).
-				Only(r.Context())
-			if ent.IsNotFound(err) {
-				api.WriteError(w, r, api.ErrNotFound("封面图片不存在。"))
-				return
-			}
-			if err != nil {
-				api.WriteError(w, r, err)
-				return
-			}
-			upd = upd.SetCoverImageID(img.ID)
+	if req.ClearCover {
+		upd = upd.ClearCoverImageID()
+	} else if req.CoverShortID != nil {
+		img, err := h.DB.Image.Query().
+			Where(entimage.ShortIDEQ(*req.CoverShortID), entimage.OwnerIDEQ(id.UserID), entimage.DeletedAtIsNil()).
+			Only(r.Context())
+		if ent.IsNotFound(err) {
+			api.WriteError(w, r, api.ErrNotFound("封面图片不存在。"))
+			return
 		}
+		if err != nil {
+			api.WriteError(w, r, err)
+			return
+		}
+		upd = upd.SetCoverImageID(img.ID)
 	}
-	if req.Share != nil {
-		if req.Share.Enabled != nil && !*req.Share.Enabled {
+	if req.ShareSet {
+		if req.Share == nil || (req.Share.Enabled != nil && !*req.Share.Enabled) {
+			// share:null and share.enabled=false both close and wipe the share.
 			upd = upd.ClearShareCode().ClearSharePasswordHash().ClearShareExpiresAt()
 		} else {
 			if a.ShareCode == nil || *a.ShareCode == "" {
 				code := share.NewShareCode()
 				upd = upd.SetShareCode(code)
 			}
-			if req.Share.Password != nil {
-				if *req.Share.Password == "" {
+			if req.Share.PasswordSet {
+				if req.Share.Password == nil || *req.Share.Password == "" {
 					upd = upd.ClearSharePasswordHash()
 				} else {
 					if len(*req.Share.Password) > 72 {
@@ -249,8 +372,8 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) {
 					upd = upd.SetSharePasswordHash(hash)
 				}
 			}
-			if req.Share.ExpiresAt != nil {
-				if *req.Share.ExpiresAt == "" {
+			if req.Share.ExpiresSet {
+				if req.Share.ExpiresAt == nil || *req.Share.ExpiresAt == "" {
 					upd = upd.ClearShareExpiresAt()
 				} else {
 					t, err := timeParse(*req.Share.ExpiresAt)
@@ -328,7 +451,7 @@ func (h *Handlers) images(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
-	rows, next, hasMore, err := h.Images.List(r.Context(), image.ListQuery{
+	rows, next, hasMore, total, err := h.Images.List(r.Context(), image.ListQuery{
 		OwnerID:      id.UserID,
 		AlbumShortID: a.ShortID,
 		Cursor:       r.URL.Query().Get("cursor"),
@@ -344,7 +467,7 @@ func (h *Handlers) images(w http.ResponseWriter, r *http.Request) {
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{
 		"data": views,
-		"meta": map[string]any{"next_cursor": next, "has_more": hasMore},
+		"meta": map[string]any{"next_cursor": next, "has_more": hasMore, "total": total},
 	})
 }
 

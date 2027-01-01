@@ -4,9 +4,12 @@ package share
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"math"
 	"math/big"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"scenery/server/ent/album"
 	"scenery/server/ent/albumimage"
 	entimage "scenery/server/ent/image"
+	"scenery/server/ent/predicate"
 	"scenery/server/internal/api"
 	"scenery/server/internal/audit"
 	"scenery/server/internal/auth"
@@ -28,7 +32,6 @@ import (
 const (
 	shareCookieTTL   = 12 * time.Hour
 	maxFailures      = 5
-	lockoutDuration  = 15 * time.Minute
 	shareCodeCharset = "abcdefghjkmnpqrstuvwxyz23456789"
 )
 
@@ -37,10 +40,12 @@ type Handlers struct {
 	DB  *db.DB
 	Cfg *config.Config
 
-	TrustProxy bool
+	TrustProxy     bool
+	TrustProxyHops int
+	lockout        time.Duration
 
 	mu       sync.Mutex
-	failures map[string]*failState // key: code
+	failures map[string]*failState // key: code|ip
 }
 
 type failState struct {
@@ -50,7 +55,20 @@ type failState struct {
 
 // NewHandlers builds the handler set.
 func NewHandlers(dbp *db.DB, cfg *config.Config, trustProxy bool) *Handlers {
-	return &Handlers{DB: dbp, Cfg: cfg, TrustProxy: trustProxy, failures: map[string]*failState{}}
+	lockout := 15 * time.Minute
+	hops := 1
+	if cfg != nil {
+		if cfg.ShareLockout > 0 {
+			lockout = cfg.ShareLockout
+		}
+		if cfg.TrustProxyHops > 0 {
+			hops = cfg.TrustProxyHops
+		}
+	}
+	return &Handlers{
+		DB: dbp, Cfg: cfg, TrustProxy: trustProxy, TrustProxyHops: hops,
+		lockout: lockout, failures: map[string]*failState{},
+	}
 }
 
 // Route mounts the public share endpoints (rate limiting at the router).
@@ -84,10 +102,6 @@ func randInt(n int) int {
 		return 0
 	}
 	return int(v.Int64())
-}
-
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || (r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 // ---- handlers ---------------------------------------------------------------
@@ -145,16 +159,21 @@ func (h *Handlers) unlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := *a.ShareCode
-	ip := api.ClientIP(r, h.TrustProxy)
+	ip := api.ClientIP(r, h.TrustProxy, h.TrustProxyHops)
 
 	// Lockout check.
 	h.mu.Lock()
 	key := code + "|" + ip
 	if fs, ok := h.failures[key]; ok {
-		if time.Now().UTC().Before(fs.lockedUntil) {
+		if now := time.Now().UTC(); now.Before(fs.lockedUntil) {
+			remaining := int(math.Ceil(fs.lockedUntil.Sub(now).Seconds()))
+			if remaining < 1 {
+				remaining = 1
+			}
 			h.mu.Unlock()
+			api.RetryAfterHeader(w, remaining)
 			api.WriteError(w, r, api.NewError(http.StatusTooManyRequests, "SHARE_LOCKOUT",
-				"密码错误次数过多，请 15 分钟后重试。"))
+				"密码错误次数过多，请稍后重试。"))
 			return
 		}
 	}
@@ -184,7 +203,7 @@ func (h *Handlers) unlock(w http.ResponseWriter, r *http.Request) {
 	}
 	h.clearFailure(code, ip)
 
-	sharetoken.Issue(w, r, h.Cfg.SecretKey, code)
+	sharetoken.Issue(w, r, h.Cfg.SecretKey, code, h.TrustProxy)
 	audit.Write(r.Context(), h.DB.Client, audit.Entry{
 		ActorAuthType: audit.AuthAnon, Action: audit.ActionShareUnlocked,
 		TargetType: "album", TargetID: a.ShortID, IP: ip, UserAgent: r.UserAgent(),
@@ -204,19 +223,61 @@ func (h *Handlers) images(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limit := 40
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		n := 0
+		valid := true
+		for _, c := range v {
+			if c < '0' || c > '9' {
+				valid = false
+				break
+			}
+			n = n*10 + int(c-'0')
+			if n > 100 {
+				valid = false
+				break
+			}
+		}
+		if valid && n > 0 {
+			limit = n
+		}
+	}
+
+	basePreds := []predicate.Image{
+		entimage.HasAlbumLinksWith(albumimage.AlbumIDEQ(a.ID)),
+		entimage.DeletedAtIsNil(),
+	}
+	total, err := h.DB.Image.Query().Where(basePreds...).Count(r.Context())
+	if err != nil {
+		api.WriteError(w, r, err)
+		return
+	}
+	preds := append([]predicate.Image{}, basePreds...)
+	if cur := decodeShareCursor(r.URL.Query().Get("cursor")); cur != nil {
+		preds = append(preds, entimage.Or(
+			entimage.CreatedAtLT(cur.Time),
+			entimage.And(entimage.CreatedAtEQ(cur.Time), entimage.IDLT(cur.ID)),
+		))
+	}
 	rows, err := h.DB.Image.Query().
-		Where(
-			entimage.HasAlbumLinksWith(albumimage.AlbumIDEQ(a.ID)),
-			entimage.DeletedAtIsNil(),
-		).
+		Where(preds...).
 		WithBlob(func(bq *ent.BlobQuery) { bq.WithVariants().WithPolicy() }).
 		WithAlbumLinks(func(aq *ent.AlbumImageQuery) { aq.WithAlbum() }).
 		Order(ent.Desc(entimage.FieldCreatedAt), ent.Desc(entimage.FieldID)).
-		Limit(200).
+		Limit(limit + 1).
 		All(r.Context())
 	if err != nil {
 		api.WriteError(w, r, err)
 		return
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	var next any
+	if hasMore && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		next = encodeShareCursor(last.CreatedAt, last.ID)
 	}
 
 	views := make([]image.View, 0, len(rows))
@@ -228,7 +289,39 @@ func (h *Handlers) images(w http.ResponseWriter, r *http.Request) {
 		v.DaysLeft = nil
 		views = append(views, v)
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"data": views})
+	api.WriteJSON(w, http.StatusOK, map[string]any{
+		"data": views,
+		"meta": map[string]any{"next_cursor": next, "has_more": hasMore, "total": total},
+	})
+}
+
+type shareCursor struct {
+	Time time.Time
+	ID   string
+}
+
+func encodeShareCursor(t time.Time, id string) string {
+	raw := t.UTC().Format(time.RFC3339Nano) + "|" + id
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeShareCursor(raw string) *shareCursor {
+	if raw == "" {
+		return nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil
+	}
+	parts := strings.SplitN(string(b), "|", 2)
+	if len(parts) != 2 || parts[1] == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return nil
+	}
+	return &shareCursor{Time: t, ID: parts[1]}
 }
 
 // ---- lockout bookkeeping ---------------------------------------------------
@@ -237,6 +330,14 @@ func (h *Handlers) recordFailure(code, ip string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	key := code + "|" + ip
+	if len(h.failures) > 1024 {
+		now := time.Now().UTC()
+		for k, v := range h.failures {
+			if !now.Before(v.lockedUntil) && v.count == 0 {
+				delete(h.failures, k)
+			}
+		}
+	}
 	fs, ok := h.failures[key]
 	if !ok {
 		fs = &failState{}
@@ -244,7 +345,7 @@ func (h *Handlers) recordFailure(code, ip string) {
 	}
 	fs.count++
 	if fs.count >= maxFailures {
-		fs.lockedUntil = time.Now().UTC().Add(lockoutDuration)
+		fs.lockedUntil = time.Now().UTC().Add(h.lockout)
 		fs.count = 0
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testLogger() *slog.Logger {
@@ -86,10 +87,64 @@ func TestClientIPTrustProxy(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	r.Header.Set("X-Forwarded-For", "1.2.3.4, 10.1.2.3")
+	// Single trusted proxy: rightmost XFF entry is the address the proxy
+	// actually saw; a client-forged leftmost value is ignored.
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 1.2.3.4")
 	if got := ClientIP(r, true); got != "1.2.3.4" {
-		t.Fatalf("got %q", got)
+		t.Fatalf("single proxy got %q", got)
+	}
+	if got := ClientIP(r, true, 2); got != "6.6.6.6" {
+		t.Fatalf("two hops got %q", got)
+	}
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 1.2.3.4, 10.9.8.7")
+	if got := ClientIP(r, true, 2); got != "1.2.3.4" {
+		t.Fatalf("two proxies spoofed got %q", got)
 	}
 	if got := ClientIP(r, false); got != "10.1.2.3" {
 		t.Fatalf("untrusted proxy must ignore XFF, got %q", got)
+	}
+}
+
+func TestTimeoutsReleaseSlowBody(t *testing.T) {
+	done := make(chan error, 1)
+	h := Timeouts(60*time.Millisecond, 2*time.Second, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		done <- err
+		w.WriteHeader(http.StatusOK)
+	}))
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	req, err := http.NewRequest("POST", ts.URL+"/slow", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = 1024
+	clientDone := make(chan struct{})
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil && resp != nil {
+			_ = resp.Body.Close()
+		}
+		close(clientDone)
+	}()
+	if _, err := pw.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("slow body read unexpectedly succeeded before timeout")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow request handler did not hit read deadline")
+	}
+	_ = pw.Close()
+	select {
+	case <-clientDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("client did not return after server timeout")
 	}
 }

@@ -127,15 +127,16 @@ func TestAlbumShareDeliveryFlow(t *testing.T) {
 		t.Fatalf("share images count: %d", len(open.dataList(t)))
 	}
 
-	// Delivery: public image anonymous with security headers + immutable cache.
+	// Delivery: public image anonymous with security headers + short revalidating cache.
 	pub := a.do(t, "GET", "/i/"+shortPublic+"/public-one.jpg", nil, nil, nil)
 	assertStatus(t, "deliver public", pub.status, 200, pub.body)
 	if pub.header.Get("X-Content-Type-Options") != "nosniff" ||
 		!strings.Contains(pub.header.Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatalf("security headers missing: %v", pub.header)
 	}
-	if !strings.Contains(pub.header.Get("Cache-Control"), "immutable") {
-		t.Fatalf("public cache-control: %q", pub.header.Get("Cache-Control"))
+	cc := pub.header.Get("Cache-Control")
+	if !strings.Contains(cc, "max-age=300") || !strings.Contains(cc, "must-revalidate") || strings.Contains(cc, "immutable") {
+		t.Fatalf("public cache-control: %q", cc)
 	}
 	etag := pub.header.Get("ETag")
 	if etag == "" {
@@ -397,21 +398,41 @@ func TestConcurrentUploadsSameBytes(t *testing.T) {
 
 	const n = 8
 	var wg sync.WaitGroup
-	statuses := make(chan int, n)
+	type upResult struct {
+		status int
+		short  string
+		slug   string
+	}
+	results := make(chan upResult, n)
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			r := a.upload(t, c, csrf, fmt.Sprintf("c%d.jpg", i), data, nil)
-			statuses <- r.status
+			res := upResult{status: r.status}
+			if r.status == 201 {
+				d := r.data(t)
+				res.short, _ = d["short_id"].(string)
+				res.slug, _ = d["slug_filename"].(string)
+			}
+			results <- res
 		}(i)
 	}
 	wg.Wait()
-	close(statuses)
-	for s := range statuses {
-		if s != 201 {
-			t.Fatalf("concurrent upload status %d", s)
+	close(results)
+	var first upResult
+	count := 0
+	for r := range results {
+		if r.status != 201 {
+			t.Fatalf("concurrent upload status %d", r.status)
 		}
+		count++
+		if first.short == "" {
+			first = r
+		}
+	}
+	if count != n {
+		t.Fatalf("concurrent upload count %d", count)
 	}
 	blobs := allBlobs(a)
 	if len(blobs) != 1 || blobs[0].RefCount != n {
@@ -427,5 +448,25 @@ func TestConcurrentUploadsSameBytes(t *testing.T) {
 	}
 	if charged != blobs[0].SizeBytes*int64(n) {
 		t.Fatalf("quota invariant: charged=%d want %d", charged, blobs[0].SizeBytes*int64(n))
+	}
+	// Physical objects for every variant must still exist and /i must serve
+	// non-empty bytes (regression: concurrent compensation deleted shared keys).
+	var objectPath string
+	if err := filepathWalk(a, func(path string) bool {
+		if strings.Contains(path, blobs[0].Sha256) && strings.HasSuffix(path, "_primary.webp") {
+			objectPath = path
+			return true
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if objectPath == "" {
+		t.Fatal("primary object file missing from data dir")
+	}
+	del := a.do(t, "GET", "/i/"+first.short+"/"+first.slug, nil, nil, nil)
+	assertStatus(t, "deliver concurrent image", del.status, 200, del.body)
+	if len(del.body) == 0 {
+		t.Fatal("concurrent image delivery returned empty body")
 	}
 }

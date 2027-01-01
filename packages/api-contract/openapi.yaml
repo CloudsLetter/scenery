@@ -56,7 +56,7 @@ paths:
     post:
       tags: [system]
       operationId: setup
-      summary: 一次性初始化（仅未初始化时可用，完成后永久 409）
+      summary: 一次性初始化（按 IP 限流；仅未初始化时可用，完成后永久 409）
       security: []
       requestBody:
         required: true
@@ -73,12 +73,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /api/v1/auth/login:
     post:
       tags: [auth]
       operationId: login
-      summary: 登录（公开，按 IP 限流）
+      summary: 登录（按 IP 限流，失败按 identifier+IP 退避）
       security: []
       requestBody:
         required: true
@@ -99,7 +101,7 @@ paths:
     post:
       tags: [auth]
       operationId: register
-      summary: 注册（受注册开关控制，成功后自动登录）
+      summary: 注册（按 IP 严格限流，受注册开关控制，成功后自动登录）
       security: []
       requestBody:
         required: true
@@ -114,6 +116,8 @@ paths:
               schema: { $ref: "#/components/schemas/SessionEnvelope" }
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/auth/logout:
     post:
       tags: [auth]
@@ -463,7 +467,7 @@ paths:
     post:
       tags: [shares]
       operationId: unlockShare
-      summary: 提交访问密码（Argon2id 校验；错误 5 次锁定 15 分钟）
+      summary: 提交访问密码（Argon2id 校验；错误 5 次锁定，默认 15 分钟可配置）
       security: []
       parameters:
         - $ref: "#/components/parameters/ShareCode"
@@ -674,7 +678,7 @@ paths:
         - { name: s, in: query, schema: { type: string }, description: 短时 HMAC 签名（私有图直链） }
       responses:
         "200":
-          description: 图片字节（nosniff + CSP default-src 'none'；公开 immutable 长缓存）
+          description: 图片字节（nosniff + CSP default-src 'none'；公开短缓存 max-age=300, must-revalidate；私有/回收站 private, no-store）
           content:
             image/*:
               schema: { type: string, format: binary }
@@ -805,13 +809,14 @@ components:
 
     Bootstrap:
       type: object
-      required: [setup_completed, registration_enabled, site_name, allowed_mimes, max_file_bytes]
+      required: [setup_completed, registration_enabled, site_name, allowed_mimes, max_file_bytes, avif_available]
       properties:
         setup_completed: { type: boolean }
         registration_enabled: { type: boolean }
         site_name: { type: string }
         allowed_mimes: { type: array, items: { type: string } }
         max_file_bytes: { type: integer }
+        avif_available: { type: boolean, description: 当前 libvips 是否支持 AVIF 编解码 }
     BootstrapEnvelope:
       type: object
       properties:
@@ -1053,16 +1058,16 @@ components:
       type: object
       properties:
         name: { type: string, maxLength: 128 }
-        description: { type: string, maxLength: 1024 }
+        description: { type: [string, "null"], maxLength: 1024, description: "null 或空字符串清空描述" }
         visibility: { type: string, enum: [public, private] }
-        cover_short_id: { type: [string, "null"] }
+        cover_short_id: { type: [string, "null"], description: "null 或空字符串清除封面" }
         share:
           type: [object, "null"]
-          description: "null 关闭分享；对象开启/更新分享"
+          description: "null 关闭分享并清空 share_code/密码/有效期；对象开启/更新分享"
           properties:
             enabled: { type: boolean }
-            password: { type: [string, "null"], description: 设置密码则受保护；null 移除密码 }
-            expires_at: { type: [string, "null"] }
+            password: { type: [string, "null"], description: "设置密码则受保护；null 或空字符串移除密码" }
+            expires_at: { type: [string, "null"], description: "null 或空字符串清除有效期" }
 
     ShareInfo:
       type: object
@@ -1126,7 +1131,7 @@ components:
         driver_type: { type: string, enum: [local, s3] }
         is_default: { type: boolean, default: false }
         custom_domain: { type: [string, "null"] }
-        max_file_bytes: { type: integer }
+        max_file_bytes: { type: integer, maximum: 104857600, description: 1 字节至 100 MiB }
         allowed_mimes: { type: array, items: { type: string } }
         local:
           type: object
@@ -1163,7 +1168,7 @@ components:
 
     Settings:
       type: object
-      required: [site_name, registration_enabled, trash_retention_days, webp_quality, avif_enabled, keep_original]
+      required: [site_name, registration_enabled, trash_retention_days, webp_quality, avif_enabled, keep_original, avif_available]
       properties:
         site_name: { type: string }
         registration_enabled: { type: boolean }
@@ -1171,6 +1176,7 @@ components:
         webp_quality: { type: integer }
         avif_enabled: { type: boolean }
         keep_original: { type: boolean }
+        avif_available: { type: boolean, description: 当前运行环境是否支持 AVIF 编解码（不支持时前端禁用开关并展示说明） }
     SettingsEnvelope:
       type: object
       properties:

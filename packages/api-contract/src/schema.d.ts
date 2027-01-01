@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 一次性初始化（仅未初始化时可用，完成后永久 409） */
+        /** 一次性初始化（按 IP 限流；仅未初始化时可用，完成后永久 409） */
         post: operations["setup"];
         delete?: never;
         options?: never;
@@ -47,7 +47,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 登录（公开，按 IP 限流） */
+        /** 登录（按 IP 限流，失败按 identifier+IP 退避） */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -64,7 +64,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 注册（受注册开关控制，成功后自动登录） */
+        /** 注册（按 IP 严格限流，受注册开关控制，成功后自动登录） */
         post: operations["register"];
         delete?: never;
         options?: never;
@@ -326,7 +326,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 提交访问密码（Argon2id 校验；错误 5 次锁定 15 分钟） */
+        /** 提交访问密码（Argon2id 校验；错误 5 次锁定，默认 15 分钟可配置） */
         post: operations["unlockShare"];
         delete?: never;
         options?: never;
@@ -518,6 +518,8 @@ export interface components {
             site_name: string;
             allowed_mimes: string[];
             max_file_bytes: number;
+            /** @description 当前 libvips 是否支持 AVIF 编解码 */
+            avif_available: boolean;
         };
         BootstrapEnvelope: {
             data?: components["schemas"]["Bootstrap"];
@@ -719,15 +721,18 @@ export interface components {
         };
         AlbumUpdateRequest: {
             name?: string;
-            description?: string;
+            /** @description null 或空字符串清空描述 */
+            description?: string | null;
             /** @enum {string} */
             visibility?: "public" | "private";
+            /** @description null 或空字符串清除封面 */
             cover_short_id?: string | null;
-            /** @description null 关闭分享；对象开启/更新分享 */
+            /** @description null 关闭分享并清空 share_code/密码/有效期；对象开启/更新分享 */
             share?: {
                 enabled?: boolean;
-                /** @description 设置密码则受保护；null 移除密码 */
+                /** @description 设置密码则受保护；null 或空字符串移除密码 */
                 password?: string | null;
+                /** @description null 或空字符串清除有效期 */
                 expires_at?: string | null;
             } | null;
         };
@@ -782,6 +787,7 @@ export interface components {
             /** @default false */
             is_default: boolean;
             custom_domain?: string | null;
+            /** @description 1 字节至 100 MiB */
             max_file_bytes?: number;
             allowed_mimes?: string[];
             local?: {
@@ -822,6 +828,8 @@ export interface components {
             webp_quality: number;
             avif_enabled: boolean;
             keep_original: boolean;
+            /** @description 当前运行环境是否支持 AVIF 编解码（不支持时前端禁用开关并展示说明） */
+            avif_available: boolean;
         };
         SettingsEnvelope: {
             data?: components["schemas"]["Settings"];
@@ -994,6 +1002,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     login: {
@@ -1045,6 +1054,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     logout: {
@@ -1886,7 +1896,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 图片字节（nosniff + CSP default-src 'none'；公开 immutable 长缓存） */
+            /** @description 图片字节（nosniff + CSP default-src 'none'；公开短缓存 max-age=300, must-revalidate；私有/回收站 private, no-store） */
             200: {
                 headers: {
                     [name: string]: unknown;

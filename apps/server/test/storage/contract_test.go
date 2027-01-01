@@ -29,7 +29,7 @@ func runContract(t *testing.T, name string, mk makeDriver, presignSupported bool
 			Body:         bytes.NewReader(payload),
 			SizeBytes:    int64(len(payload)),
 			ContentType:  "image/webp",
-			CacheControl: "public, max-age=31536000, immutable",
+			CacheControl: "public, max-age=300, must-revalidate",
 		}); err != nil {
 			t.Fatal(err)
 		}

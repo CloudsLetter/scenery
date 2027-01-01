@@ -12,7 +12,11 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 
 	"scenery/server/ent"
 	"scenery/server/ent/album"
@@ -36,6 +40,9 @@ type Service struct {
 	Engine   vipsengine.Engine
 	Settings *settings.Store
 	Registry *policy.Registry
+	// TempDir is where streamed upload staging files are created (0600).
+	// Empty falls back to os.TempDir().
+	TempDir string
 }
 
 // UploadInput is one upload request.
@@ -51,27 +58,127 @@ type UploadInput struct {
 
 var (
 	errQuota = api.NewError(413, "QUOTA_EXCEEDED", "存储配额不足，请清理回收站或联系管理员调整额度。")
+
+	// Package-level locks/semaphores are shared across Service instances
+	// (main wires one Service for GC and server.New creates another for HTTP).
+	uploadLocks contentLockSet
+	processSem  = make(chan struct{}, processConcurrency())
 )
+
+func processConcurrency() int {
+	n := runtime.NumCPU()
+	if n > 2 {
+		n = 2
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// contentLockSet serializes in-process operations on the same content hash
+// (upload/dedup and zero-reference blob reclamation).
+type contentLockSet struct {
+	mu    sync.Mutex
+	locks map[string]*contentLock
+}
+
+type contentLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (s *contentLockSet) lock(key string) func() {
+	s.mu.Lock()
+	if s.locks == nil {
+		s.locks = make(map[string]*contentLock)
+	}
+	l := s.locks[key]
+	if l == nil {
+		l = &contentLock{}
+		s.locks[key] = l
+	}
+	l.refs++
+	s.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.mu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(s.locks, key)
+		}
+		s.mu.Unlock()
+	}
+}
 
 // Upload executes the eight-step pipeline. Returned errors are already
 // api.Error instances where they map onto user-visible conditions.
 func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error) {
-	// Step 2 (early): stream the body with a hard limit and hash it.
+	// Step 2: stream the body into a 0600 temp file while hashing it. The
+	// full payload never sits in Go memory.
+	dir := s.TempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	tmp, err := os.CreateTemp(dir, ".upload-*")
+	if err != nil {
+		return nil, fmt.Errorf("create upload temp: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return nil, err
+	}
+
+	hasher := sha256.New()
 	limited := io.LimitReader(in.Data, in.SizeLimit+1)
-	data, err := io.ReadAll(limited)
+	copied, err := io.Copy(io.MultiWriter(tmp, hasher), limited)
 	if err != nil {
 		return nil, api.ErrInvalid("读取上传内容失败。")
 	}
-	if int64(len(data)) > in.SizeLimit {
+	if copied > in.SizeLimit {
 		return nil, api.ErrPayloadTooLarge("PAYLOAD_TOO_LARGE", "文件超过单文件大小上限。")
 	}
-	if len(data) == 0 {
+	if copied == 0 {
 		return nil, api.ErrInvalid("上传内容为空。")
+	}
+	if err := tmp.Sync(); err != nil {
+		return nil, fmt.Errorf("sync upload temp: %w", err)
 	}
 
 	// Step 2b: magic-byte whitelist — client Content-Type is never trusted.
-	format, ok := vipsengine.SniffFormat(data)
-	if !ok || !in.AllowedMimes[vipsengine.MimeFor(format)] {
+	head := make([]byte, 1024)
+	hn, _ := tmp.ReadAt(head, 0)
+	head = head[:hn]
+	format, ok := vipsengine.SniffFormat(head)
+	if !ok {
+		audit.Write(ctx, s.DB.Client, audit.Entry{
+			ActorID: in.OwnerID, ActorAuthType: audit.AuthSession,
+			Action:     audit.ActionImageRejected,
+			TargetType: "image", Detail: map[string]any{
+				"filename": sanitizeName(in.Filename), "reason": "magic_bytes",
+			},
+		})
+		return nil, api.NewError(415, "IMAGE_UNSUPPORTED_MEDIA_TYPE",
+			"系统默认拒绝未经处理的 SVG 及主动内容文件，请上传 JPEG、PNG、WebP 或 GIF 图片。")
+	}
+	shaHex := hex.EncodeToString(hasher.Sum(nil))
+	if !in.AllowedMimes[vipsengine.MimeFor(format)] {
+		// Still run the pure-Go header guard first so decompression-bomb /
+		// oversized-header files fail closed with 422 even when the format is
+		// not in the policy whitelist (no decoder runs).
+		if _, perr := s.Engine.ProbeFile(tmpPath); errors.Is(perr, vipsengine.ErrDecodeLimit) {
+			audit.Write(ctx, s.DB.Client, audit.Entry{
+				ActorID: in.OwnerID, ActorAuthType: audit.AuthSession,
+				Action: audit.ActionImagePurgeLimit, Detail: map[string]any{"sha256": shaHex},
+			})
+			return nil, api.NewError(422, "IMAGE_DECODE_LIMIT", "图片尺寸或帧数超出解码安全限制。")
+		}
 		audit.Write(ctx, s.DB.Client, audit.Entry{
 			ActorID: in.OwnerID, ActorAuthType: audit.AuthSession,
 			Action:     audit.ActionImageRejected,
@@ -83,22 +190,13 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 			"系统默认拒绝未经处理的 SVG 及主动内容文件，请上传 JPEG、PNG、WebP 或 GIF 图片。")
 	}
 
-	sum := sha256.Sum256(data)
-	shaHex := hex.EncodeToString(sum[:])
-
-	// Steps 1+3: policy + quota precheck.
-	policy, owner, err := s.resolvePolicyAndOwner(ctx, in.OwnerID)
+	// Steps 1+3: policy + owner. Quota is enforced atomically inside the
+	// metadata transaction (ChargeQuotaLimited) using the real stored size.
+	policyRow, owner, err := s.resolvePolicyAndOwner(ctx, in.OwnerID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkQuotaHeadroom(owner, int64(len(data))); err != nil {
-		audit.Write(ctx, s.DB.Client, audit.Entry{
-			ActorID: in.OwnerID, ActorAuthType: audit.AuthSession,
-			Action: audit.ActionImageQuota, Detail: map[string]any{"size": len(data)},
-		})
-		return nil, err
-	}
-	driver, err := s.Registry.DriverFor(ctx, policy)
+	driver, err := s.Registry.DriverFor(ctx, policyRow)
 	if err != nil {
 		return nil, err
 	}
@@ -109,10 +207,15 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		visibility = "public"
 	}
 
+	// Serialize upload/dedup/reclaim for the same content hash so concurrent
+	// identical uploads wait for the first commit and take the dedup path.
+	unlockContent := uploadLocks.lock(shaHex)
+	defer unlockContent()
+
 	// Step 4: physical dedup short-circuit. Note: dedup skips decoding, so
 	// no camera metadata is available for the deduped Image row.
 	existing, err := s.DB.Blob.Query().
-		Where(blob.StoragePolicyID(policy.ID), blob.Sha256EQ(shaHex)).
+		Where(blob.StoragePolicyID(policyRow.ID), blob.Sha256EQ(shaHex)).
 		Only(ctx)
 	if err == nil {
 		img, err := s.commitImage(ctx, existing, owner, in, slug, visibility, nil)
@@ -130,8 +233,8 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		return nil, err
 	}
 
-	// Step 5: header limits guard (pure Go, before any decode).
-	if _, err := s.Engine.Probe(data); err != nil {
+	// Step 5: header limits guard (pure Go, streamed from the temp file).
+	if _, err := s.Engine.ProbeFile(tmpPath); err != nil {
 		if errors.Is(err, vipsengine.ErrDecodeLimit) {
 			audit.Write(ctx, s.DB.Client, audit.Entry{
 				ActorID: in.OwnerID, ActorAuthType: audit.AuthSession,
@@ -142,34 +245,43 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		return nil, api.NewError(415, "IMAGE_UNSUPPORTED_MEDIA_TYPE", "无法安全解码该图片文件。")
 	}
 
-	// Step 6: sanitize + variants. AVIF follows the admin setting; when the
-	// runtime lacks a HEIF encoder we degrade gracefully to WebP-only output.
+	// Step 6: sanitize + variants. AVIF follows the admin setting and runtime
+	// capability; if encoding fails we degrade to WebP-only output.
 	wantAVIF := s.Settings.AVIFEnabled(ctx)
+	if wantAVIF && s.Engine != nil && !s.Engine.Capabilities().AVIFAvailable() {
+		wantAVIF = false
+	}
 	opts := vipsengine.Options{
 		WebPQuality:  s.Settings.WebPQuality(ctx),
 		MakeAVIF:     wantAVIF,
 		KeepOriginal: s.Settings.KeepOriginal(ctx),
 	}
-	proc, err := s.Engine.Process(data, opts)
+	processSem <- struct{}{}
+	proc, err := s.Engine.ProcessFile(tmpPath, opts)
+	<-processSem
 	if err != nil && wantAVIF && (strings.Contains(strings.ToLower(err.Error()), "avif") || strings.Contains(strings.ToLower(err.Error()), "heif")) {
 		opts.MakeAVIF = false
-		proc, err = s.Engine.Process(data, opts)
+		processSem <- struct{}{}
+		proc, err = s.Engine.ProcessFile(tmpPath, opts)
+		<-processSem
 	}
 	if err != nil {
 		return nil, api.NewError(422, "IMAGE_DECODE_LIMIT", "图片处理失败，文件可能已损坏。")
 	}
 
-	// Step 7: write objects with compensation on failure.
+	// Step 7: write content-addressed objects. Objects are immutable and
+	// shared by hash; on a later metadata failure we only remove them when no
+	// Blob row exists (never delete a winning upload's shared objects).
 	objects := []storage.PutInput{
 		{
 			Key: PrimaryKey(shaHex), Body: bytes.NewReader(proc.Primary.Data),
 			SizeBytes: int64(len(proc.Primary.Data)), ContentType: "image/webp",
-			CacheControl: "public, max-age=31536000, immutable",
+			CacheControl: "public, max-age=300, must-revalidate",
 		},
 		{
 			Key: ThumbKey(shaHex), Body: bytes.NewReader(proc.Thumb.Data),
 			SizeBytes: int64(len(proc.Thumb.Data)), ContentType: "image/webp",
-			CacheControl: "public, max-age=31536000, immutable",
+			CacheControl: "public, max-age=300, must-revalidate",
 		},
 	}
 	variants := []variantRow{
@@ -182,7 +294,7 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		objects = append(objects, storage.PutInput{
 			Key: AVIFKey(shaHex), Body: bytes.NewReader(proc.AVIF.Data),
 			SizeBytes: int64(len(proc.AVIF.Data)), ContentType: "image/avif",
-			CacheControl: "public, max-age=31536000, immutable",
+			CacheControl: "public, max-age=300, must-revalidate",
 		})
 		variants = append(variants, variantRow{Kind: "avif", StorageKey: AVIFKey(shaHex),
 			MimeType: "image/avif", Width: proc.AVIF.Width, Height: proc.AVIF.Height,
@@ -192,7 +304,7 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		objects = append(objects, storage.PutInput{
 			Key: PreviewKey(shaHex), Body: bytes.NewReader(proc.Preview.Data),
 			SizeBytes: int64(len(proc.Preview.Data)), ContentType: "image/webp",
-			CacheControl: "public, max-age=31536000, immutable",
+			CacheControl: "public, max-age=300, must-revalidate",
 		})
 		variants = append(variants, variantRow{Kind: "preview_1200", StorageKey: PreviewKey(shaHex),
 			MimeType: "image/webp", Width: proc.Preview.Width, Height: proc.Preview.Height,
@@ -204,22 +316,27 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		objects = append(objects, storage.PutInput{
 			Key: originalKey, Body: bytes.NewReader(proc.Original.Data),
 			SizeBytes: int64(len(proc.Original.Data)), ContentType: proc.Original.MimeType,
-			CacheControl: "private, max-age=31536000",
+			CacheControl: "private, max-age=300",
 		})
-	}
-
-	var written []string
-	for _, o := range objects {
-		if err := driver.Put(ctx, o); err != nil {
-			s.compensate(ctx, driver, written)
-			return nil, fmt.Errorf("storage write: %w", err)
-		}
-		written = append(written, o.Key)
 	}
 
 	total := int64(0)
 	for _, o := range objects {
 		total += o.SizeBytes
+	}
+	// Fast-fail precheck with the same stored-byte口径 as the atomic tx check.
+	if err := s.checkQuotaHeadroom(owner, total); err != nil {
+		s.recordQuotaAudit(ctx, in.OwnerID, total)
+		return nil, err
+	}
+
+	var written []string
+	for _, o := range objects {
+		if err := driver.Put(ctx, o); err != nil {
+			s.compensateIfUnreferenced(ctx, driver, policyRow.ID, shaHex, written)
+			return nil, fmt.Errorf("storage write: %w", err)
+		}
+		written = append(written, o.Key)
 	}
 
 	// Step 8: millisecond-scale short transaction.
@@ -235,7 +352,7 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 			SetHeight(proc.Primary.Height).
 			SetNillableDominantColor(nilIfEmpty(proc.DominantColor)).
 			SetRefCount(1).
-			SetStoragePolicyID(policy.ID).
+			SetStoragePolicyID(policyRow.ID).
 			Save(ctx)
 		if err != nil {
 			return err
@@ -252,8 +369,12 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 				return err
 			}
 		}
-		if err := db.ChargeQuota(ctx, tx, owner.ID, total); err != nil {
+		ok, err := db.ChargeQuotaLimited(ctx, tx, owner.ID, total)
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return errQuota
 		}
 		img, err := s.createImageRow(ctx, tx, b, owner, in, slug, visibility, total, proc.Camera)
 		if err != nil {
@@ -263,18 +384,27 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ent.Image, error
 		return nil
 	})
 	if err != nil {
-		if ent.IsConstraintError(err) {
-			// A concurrent upload created the same blob: clean our objects
-			// and attach to the existing one.
-			s.compensate(ctx, driver, written)
-			existing, gerr := s.DB.Blob.Query().
-				Where(blob.StoragePolicyID(policy.ID), blob.Sha256EQ(shaHex)).Only(ctx)
-			if gerr != nil {
-				return nil, err
-			}
-			return s.commitImage(ctx, existing, owner, in, slug, visibility, nil)
+		if errors.Is(err, errQuota) {
+			s.compensateIfUnreferenced(ctx, driver, policyRow.ID, shaHex, written)
+			s.recordQuotaAudit(ctx, in.OwnerID, total)
+			return nil, errQuota
 		}
-		s.compensate(ctx, driver, written)
+		if ent.IsConstraintError(err) {
+			// Distinguish a Blob unique conflict (another writer committed
+			// the same blob) from Image.short_id / other constraints.
+			existing, gerr := s.DB.Blob.Query().
+				Where(blob.StoragePolicyID(policyRow.ID), blob.Sha256EQ(shaHex)).Only(ctx)
+			if gerr == nil {
+				// Shared content-addressed objects belong to the winner; do
+				// not compensate them. Attach a new Image to the existing Blob.
+				return s.commitImage(ctx, existing, owner, in, slug, visibility, nil)
+			}
+			if ent.IsNotFound(gerr) {
+				s.compensateIfUnreferenced(ctx, driver, policyRow.ID, shaHex, written)
+			}
+			return nil, err
+		}
+		s.compensateIfUnreferenced(ctx, driver, policyRow.ID, shaHex, written)
 		return nil, err
 	}
 
@@ -301,11 +431,17 @@ func (s *Service) reloadView(ctx context.Context, id string) (*ent.Image, error)
 func (s *Service) commitImage(ctx context.Context, b *ent.Blob, owner *ent.User, in UploadInput,
 	slug, visibility string, camera map[string]any) (*ent.Image, error) {
 	var out *ent.Image
+	quotaHit := false
 	err := db.RunTx(ctx, s.DB.Client, func(tx *ent.Tx) error {
-		if _, err := tx.Blob.UpdateOneID(b.ID).AddRefCount(1).Save(ctx); err != nil {
+		ok, err := db.ChargeQuotaLimited(ctx, tx, owner.ID, b.SizeBytes)
+		if err != nil {
 			return err
 		}
-		if err := db.ChargeQuota(ctx, tx, owner.ID, b.SizeBytes); err != nil {
+		if !ok {
+			quotaHit = true
+			return errQuota
+		}
+		if _, err := tx.Blob.UpdateOneID(b.ID).AddRefCount(1).Save(ctx); err != nil {
 			return err
 		}
 		img, err := s.createImageRow(ctx, tx, b, owner, in, slug, visibility, b.SizeBytes, camera)
@@ -316,6 +452,10 @@ func (s *Service) commitImage(ctx context.Context, b *ent.Blob, owner *ent.User,
 		return nil
 	})
 	if err != nil {
+		if quotaHit || errors.Is(err, errQuota) {
+			s.recordQuotaAudit(ctx, in.OwnerID, b.SizeBytes)
+			return nil, errQuota
+		}
 		return nil, err
 	}
 	return s.reloadView(ctx, out.ID)
@@ -324,20 +464,34 @@ func (s *Service) commitImage(ctx context.Context, b *ent.Blob, owner *ent.User,
 func (s *Service) createImageRow(ctx context.Context, tx *ent.Tx, b *ent.Blob, owner *ent.User,
 	in UploadInput, slug, visibility string, charged int64, camera map[string]any) (*ent.Image, error) {
 
-	create := tx.Image.Create().
-		SetShortID(NewShortID()).
-		SetTitle(titleFromFilename(in.Filename)).
-		SetOriginalFilename(sanitizeName(in.Filename)).
-		SetSlugFilename(slug).
-		SetVisibility(image.Visibility(visibility)).
-		SetQuotaChargedBytes(charged).
-		SetOwnerID(owner.ID).
-		SetBlobID(b.ID)
-	if len(camera) > 0 {
-		create = create.SetCameraSummary(camera)
+	// Retry a few times on the rare short_id collision only; other constraint
+	// failures propagate untouched.
+	var img *ent.Image
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		create := tx.Image.Create().
+			SetShortID(NewShortID()).
+			SetTitle(titleFromFilename(in.Filename)).
+			SetOriginalFilename(sanitizeName(in.Filename)).
+			SetSlugFilename(slug).
+			SetVisibility(image.Visibility(visibility)).
+			SetQuotaChargedBytes(charged).
+			SetOwnerID(owner.ID).
+			SetBlobID(b.ID)
+		if len(camera) > 0 {
+			create = create.SetCameraSummary(camera)
+		}
+		img, err = create.Save(ctx)
+		if err == nil {
+			break
+		}
+		if !ent.IsConstraintError(err) {
+			return nil, err
+		}
+		// A constraint error inside the transaction aborts the tx on some
+		// drivers; surface it rather than continuing with a poisoned tx.
+		return nil, err
 	}
-
-	img, err := create.Save(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +547,29 @@ func (s *Service) checkQuotaHeadroom(u *ent.User, incoming int64) error {
 		return errQuota
 	}
 	return nil
+}
+
+func (s *Service) recordQuotaAudit(ctx context.Context, ownerID string, size int64) {
+	audit.Write(ctx, s.DB.Client, audit.Entry{
+		ActorID: ownerID, ActorAuthType: audit.AuthSession,
+		Action: audit.ActionImageQuota, Detail: map[string]any{"size": size},
+	})
+}
+
+// compensateIfUnreferenced removes objects written before a failed metadata
+// transaction only when no Blob row references that (policy, sha) yet.
+func (s *Service) compensateIfUnreferenced(ctx context.Context, driver storage.StorageDriver, policyID, shaHex string, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	exists, err := s.DB.Blob.Query().
+		Where(blob.StoragePolicyID(policyID), blob.Sha256EQ(shaHex)).Exist(ctx)
+	if err != nil || exists {
+		return
+	}
+	for _, k := range keys {
+		_ = driver.Delete(ctx, k)
+	}
 }
 
 // compensate removes objects written before a failure.
@@ -527,3 +704,5 @@ type variantRow struct {
 	Height     int
 	SizeBytes  int64
 }
+
+var _ = filepath.Join

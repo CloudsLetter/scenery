@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,10 +35,8 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
-// RequestID assigns a short random request id, exposes it as X-Request-ID and
-// stores it in the context.
-// AssignRequestID is the middleware form (the context getter RequestID(ctx)
-// lives in errors.go).
+// AssignRequestID assigns a short random request id, exposes it as X-Request-ID
+// and stores it in the context.
 func AssignRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := make([]byte, 10)
@@ -74,6 +73,29 @@ func Logger(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
+// Timeouts sets per-request read/write deadlines so slow clients cannot hold
+// connections forever. Uploads get a longer read budget (uploadRead) while
+// other endpoints use the stricter default read timeout.
+func Timeouts(read, write, uploadRead time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			now := time.Now()
+			if read > 0 {
+				deadline := now.Add(read)
+				if uploadRead > 0 && r.Method == http.MethodPost && r.URL.Path == "/api/v1/images" {
+					deadline = now.Add(uploadRead)
+				}
+				_ = rc.SetReadDeadline(deadline)
+			}
+			if write > 0 {
+				_ = rc.SetWriteDeadline(now.Add(write))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // Recover turns panics into 500 envelopes with a stack trace in the log only.
 func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -92,13 +114,28 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// ClientIP extracts the client IP, honoring X-Forwarded-For only when the
-// deployment sits behind a trusted proxy.
-func ClientIP(r *http.Request, trustProxy bool) string {
+// ClientIP extracts the client IP. X-Forwarded-For is honoured only behind a
+// trusted proxy, and the client address is resolved from the right side of the
+// header according to the configured trusted proxy hop count — never the
+// client-controlled leftmost value. hops defaults to 1.
+func ClientIP(r *http.Request, trustProxy bool, hops ...int) string {
 	if trustProxy {
 		if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
-			first := strings.Split(xf, ",")[0]
-			return strings.TrimSpace(first)
+			parts := strings.Split(xf, ",")
+			for i := range parts {
+				parts[i] = strings.TrimSpace(parts[i])
+			}
+			n := 1
+			if len(hops) > 0 && hops[0] > 0 {
+				n = hops[0]
+			}
+			idx := len(parts) - n
+			if idx < 0 {
+				idx = 0
+			}
+			if ip := net.ParseIP(parts[idx]); ip != nil {
+				return ip.String()
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -106,4 +143,12 @@ func ClientIP(r *http.Request, trustProxy bool) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// RetryAfterHeader sets the standard Retry-After header.
+func RetryAfterHeader(w http.ResponseWriter, seconds int) {
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
 }

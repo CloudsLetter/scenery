@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Config is the process configuration.
@@ -24,11 +25,16 @@ type Config struct {
 	PublicURL string // external base URL used when building image links
 	// WebDir optionally overrides the embedded frontend root (an exported
 	// `out/` directory). Empty serves the frontend embedded at build time.
-	WebDir    string
-	LogLevel  string
+	WebDir   string
+	LogLevel string
 	// TrustProxy enables X-Forwarded-For handling (set when behind a reverse
 	// proxy you control).
-	TrustProxy bool
+	TrustProxy     bool
+	TrustProxyHops int
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	ShareLockout   time.Duration
 }
 
 const secretKeyFile = "secret.key"
@@ -36,13 +42,18 @@ const secretKeyFile = "secret.key"
 // Load reads the environment and derives a validated configuration.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Addr:       envOr("SCENERY_ADDR", ":8080"),
-		DataDir:    envOr("SCENERY_DATA_DIR", "./data"),
-		Driver:     envOr("SCENERY_DB_DRIVER", "sqlite3"),
-		PublicURL:  envOr("SCENERY_PUBLIC_URL", "http://localhost:8080"),
-		WebDir:     envOr("SCENERY_WEB_DIR", ""),
-		LogLevel:   envOr("SCENERY_LOG_LEVEL", "info"),
-		TrustProxy: os.Getenv("SCENERY_TRUST_PROXY") == "1",
+		Addr:           envOr("SCENERY_ADDR", ":8080"),
+		DataDir:        envOr("SCENERY_DATA_DIR", "./data"),
+		Driver:         envOr("SCENERY_DB_DRIVER", "sqlite3"),
+		PublicURL:      envOr("SCENERY_PUBLIC_URL", "http://localhost:8080"),
+		WebDir:         envOr("SCENERY_WEB_DIR", ""),
+		LogLevel:       envOr("SCENERY_LOG_LEVEL", "info"),
+		TrustProxy:     os.Getenv("SCENERY_TRUST_PROXY") == "1",
+		TrustProxyHops: envIntOr("SCENERY_TRUST_PROXY_HOPS", 1),
+		ReadTimeout:    envDurationOr("SCENERY_READ_TIMEOUT", 2*time.Minute),
+		WriteTimeout:   envDurationOr("SCENERY_WRITE_TIMEOUT", 2*time.Minute),
+		IdleTimeout:    envDurationOr("SCENERY_IDLE_TIMEOUT", 2*time.Minute),
+		ShareLockout:   envDurationOr("SCENERY_SHARE_LOCKOUT", 15*time.Minute),
 	}
 
 	switch cfg.Driver {
@@ -57,6 +68,22 @@ func Load() (*Config, error) {
 		cfg.DSN = os.Getenv("SCENERY_DATABASE_URL")
 	default:
 		return nil, fmt.Errorf("unsupported SCENERY_DB_DRIVER %q (want sqlite3 or postgres)", cfg.Driver)
+	}
+
+	if cfg.TrustProxyHops <= 0 {
+		cfg.TrustProxyHops = 1
+	}
+	if cfg.ReadTimeout <= 0 {
+		cfg.ReadTimeout = 2 * time.Minute
+	}
+	if cfg.WriteTimeout <= 0 {
+		cfg.WriteTimeout = 2 * time.Minute
+	}
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = 2 * time.Minute
+	}
+	if cfg.ShareLockout <= 0 {
+		cfg.ShareLockout = 15 * time.Minute
 	}
 
 	if cfg.Addr == "" {
@@ -129,6 +156,36 @@ func parseSecretKey(raw string) ([]byte, error) {
 		return []byte(v), nil
 	}
 	return nil, errors.New("SCENERY_SECRET_KEY must decode to 32 bytes (64-char hex, base64, or 32-char raw string)")
+}
+
+func envIntOr(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n := 0
+	for _, r := range v {
+		if r < '0' || r > '9' {
+			return fallback
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+func envDurationOr(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }
 
 func envOr(key, fallback string) string {

@@ -41,6 +41,9 @@ func (c *Config) Validate() error {
 	if c.AccessKeyID == "" {
 		return errors.New("access key id is required")
 	}
+	if c.SecretKey == "" {
+		return errors.New("secret access key is required")
+	}
 	if c.Endpoint != "" {
 		u, err := url.Parse(c.Endpoint)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

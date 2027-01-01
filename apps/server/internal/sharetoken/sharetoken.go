@@ -19,7 +19,7 @@ const TTL = 12 * time.Hour
 func CookieName(code string) string { return "scenery_share_" + code }
 
 // Issue writes the unlock cookie for the share code.
-func Issue(w http.ResponseWriter, r *http.Request, secret []byte, code string) {
+func Issue(w http.ResponseWriter, r *http.Request, secret []byte, code string, trustProxy bool) {
 	exp := time.Now().UTC().Add(TTL)
 	mac := hmac.New(sha256.New, secret)
 	fmt.Fprintf(mac, "%s|%d", code, exp.Unix())
@@ -30,7 +30,7 @@ func Issue(w http.ResponseWriter, r *http.Request, secret []byte, code string) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https"),
 		MaxAge:   int(TTL.Seconds()),
 	})
 }

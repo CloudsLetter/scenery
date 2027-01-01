@@ -14,7 +14,7 @@ import (
 // Resolve attaches the request identity (session cookie or bearer token) to
 // the context when credentials are present and valid. Public routes proceed
 // anonymously.
-func Resolve(mgr *Manager, client *ent.Client) func(http.Handler) http.Handler {
+func Resolve(mgr *Manager, client *ent.Client, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
@@ -27,7 +27,7 @@ func Resolve(mgr *Manager, client *ent.Client) func(http.Handler) http.Handler {
 					}
 				}
 				// Invalid session cookie: clear it and continue anonymously.
-				ClearCookie(w, r)
+				ClearCookie(w, r, trustProxy)
 			}
 			h := r.Header.Get("Authorization")
 			if strings.HasPrefix(h, "Bearer ") {

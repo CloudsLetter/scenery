@@ -69,7 +69,7 @@ func main() {
 
 	store := settings.New(database.Client)
 	registry := policy.NewRegistry(cfg.DataDir, cfg.SecretKey)
-	images := &image.Service{DB: database, Engine: engine, Settings: store, Registry: registry}
+	images := &image.Service{DB: database, Engine: engine, Settings: store, Registry: registry, TempDir: cfg.DataDir}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -85,6 +85,9 @@ func main() {
 		Addr:              cfg.Addr,
 		Handler:           server.New(server.Deps{Cfg: cfg, DB: database, Log: log, Engine: engine}),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}
 
 	errCh := make(chan error, 1)

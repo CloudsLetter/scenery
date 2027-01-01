@@ -36,8 +36,9 @@ func LoadEdges(q *ent.ImageQuery) *ent.ImageQuery {
 		WithAlbumLinks(func(aq *ent.AlbumImageQuery) { aq.WithAlbum() })
 }
 
-// List returns one page plus the opaque cursor for the next one.
-func (s *Service) List(ctx context.Context, q ListQuery) ([]*ent.Image, string, bool, error) {
+// List returns one page plus the opaque cursor for the next one and the
+// total number of matching rows (before cursor/limit).
+func (s *Service) List(ctx context.Context, q ListQuery) ([]*ent.Image, string, bool, int, error) {
 	if q.Limit <= 0 || q.Limit > 100 {
 		q.Limit = 40
 	}
@@ -75,6 +76,10 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]*ent.Image, string, 
 	}
 	asc := q.Sort == "oldest"
 
+	total, err := s.DB.Image.Query().Where(preds...).Count(ctx)
+	if err != nil {
+		return nil, "", false, 0, err
+	}
 	if cur, err := decodeCursor(q.Cursor); err == nil && cur != nil {
 		if asc {
 			preds = append(preds, image.Or(
@@ -98,7 +103,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]*ent.Image, string, 
 
 	rows, err := query.Limit(q.Limit + 1).All(ctx)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", false, 0, err
 	}
 	hasMore := len(rows) > q.Limit
 	if hasMore {
@@ -109,7 +114,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]*ent.Image, string, 
 		last := rows[len(rows)-1]
 		next = encodeCursor(cursor{ID: last.ID, Value: cursorValue(sortCol, last)})
 	}
-	return rows, next, hasMore, nil
+	return rows, next, hasMore, total, nil
 }
 
 type cursor struct {

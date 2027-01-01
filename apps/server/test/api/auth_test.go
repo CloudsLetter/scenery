@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"scenery/server/ent"
 	"scenery/server/internal/config"
@@ -29,6 +30,11 @@ type app struct {
 
 func newApp(t *testing.T) *app {
 	t.Helper()
+	return newAppWithConfig(t, nil)
+}
+
+func newAppWithConfig(t *testing.T, mutate func(*config.Config)) *app {
+	t.Helper()
 	dir := t.TempDir()
 	d, err := db.Open(context.Background(), db.Options{
 		Driver: "sqlite3",
@@ -41,12 +47,17 @@ func newApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{
-		Addr:      ":0",
-		DataDir:   dir,
-		Driver:    "sqlite3",
-		DSN:       filepath.Join(dir, "test.db"),
-		SecretKey: bytes.Repeat([]byte{0x42}, 32),
-		PublicURL: "http://test.local",
+		Addr:           ":0",
+		DataDir:        dir,
+		Driver:         "sqlite3",
+		DSN:            filepath.Join(dir, "test.db"),
+		SecretKey:      bytes.Repeat([]byte{0x42}, 32),
+		PublicURL:      "http://test.local",
+		TrustProxyHops: 1,
+		ShareLockout:   time.Minute,
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := httptest.NewServer(server.New(server.Deps{Cfg: cfg, DB: d, Log: log, Engine: testEngine}))

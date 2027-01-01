@@ -56,17 +56,37 @@ type ProcessResult struct {
 	Original      VariantOut     // sanitized original (optional, per policy)
 }
 
+// Capabilities reports runtime libvips codec support detected at startup.
+type Capabilities struct {
+	AVIFDecode bool
+	AVIFEncode bool
+	HEIFDecode bool
+	HEIFEncode bool
+}
+
+// AVIFAvailable is true only when this runtime can both decode incoming AVIF
+// files and encode AVIF variants.
+func (c Capabilities) AVIFAvailable() bool { return c.AVIFDecode && c.AVIFEncode }
+
 // Engine is the image processing contract.
 type Engine interface {
 	// Startup initializes the cgo runtime exactly once.
 	Startup() error
 	// Shutdown releases libvips resources (no processing afterwards).
 	Shutdown()
+	// Capabilities reports codec support discovered at startup.
+	Capabilities() Capabilities
 	// Probe validates the format whitelist and decode limits from headers.
 	Probe(data []byte) (FormatInfo, error)
+	// ProbeFile is the streaming form of Probe (reads only headers/chunk
+	// tables from disk, never the full payload into Go memory).
+	ProbeFile(path string) (FormatInfo, error)
 	// Process sanitizes (autorotate + strip private metadata) and renders
 	// every configured variant.
 	Process(data []byte, opts Options) (*ProcessResult, error)
+	// ProcessFile is Process for an on-disk temp file: libvips streams from
+	// the file directly instead of buffering the source in Go memory.
+	ProcessFile(path string, opts Options) (*ProcessResult, error)
 }
 
 // pixelGuard enforces the decode limits for a header.
@@ -79,6 +99,9 @@ func pixelGuard(fi FormatInfo) error {
 	}
 	if fi.Width*fi.Height > MaxPixels {
 		return fmt.Errorf("%w: total pixels exceed %d", ErrDecodeLimit, MaxPixels)
+	}
+	if fi.Frames <= 0 {
+		return fmt.Errorf("%w: unknown frame count", ErrDecodeLimit)
 	}
 	if fi.Frames > MaxFrames {
 		return fmt.Errorf("%w: more than %d frames", ErrDecodeLimit, MaxFrames)

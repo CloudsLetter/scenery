@@ -1,9 +1,11 @@
 // Package db opens the Ent client with dialect-tuned connection settings.
 //
-// SQLite (default): WAL journal, NORMAL synchronous, 5s busy timeout and
-// foreign keys enforced on every pooled connection via DSN pragmas; writes
-// stay short (metadata + counters) so the single-writer WAL lock is never
-// held during file IO or image encoding.
+// SQLite (default): WAL journal, NORMAL synchronous, 5s busy timeout, foreign
+// keys enforced and BEGIN IMMEDIATE write transactions. The Ent client is
+// wired to a split driver: reads use a pooled read-only handle while writes
+// and transactions share a single MaxOpenConns=1 write connection. This keeps
+// the "concurrent readers + single writer" promise from docs/ARCHITECTURE.md
+// and eliminates SQLITE_BUSY_SNAPSHOT upgrade races under mixed load.
 package db
 
 import (
@@ -11,6 +13,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"entgo.io/ent/dialect"
@@ -33,11 +36,11 @@ type Options struct {
 	Driver string
 	// DSN: for SQLite the database file path; for postgres a libpq URL.
 	DSN string
-	// MaxOpenConns caps the pool (SQLite: moderate reads, single WAL writer).
+	// MaxOpenConns caps the read pool (SQLite: moderate reads, single WAL writer).
 	MaxOpenConns int
 }
 
-const sqlitePragmaDSN = "file:%s?_fk=1&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+const sqlitePragmaDSN = "file:%s?_txlock=immediate&_fk=1&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 
 // DB bundles the ent client with the underlying *sql.DB (used by the
 // versioned migration runner and low-level statements).
@@ -46,12 +49,48 @@ type DB struct {
 	SQL *sql.DB
 }
 
-// Close closes both handles.
+// Close closes the ent client (and both pooled handles).
 func (d *DB) Close() error {
-	if err := d.Client.Close(); err != nil {
-		return err
-	}
-	return d.SQL.Close()
+	return d.Client.Close()
+}
+
+// splitDriver routes reads to the read pool and writes/transactions to the
+// single write connection for SQLite.
+type splitDriver struct {
+	write *entsql.Driver
+	read  *entsql.Driver
+	once  sync.Once
+	err   error
+}
+
+func (d *splitDriver) Dialect() string { return dialect.SQLite }
+func (d *splitDriver) Exec(ctx context.Context, query string, args, v any) error {
+	return d.write.Exec(ctx, query, args, v)
+}
+func (d *splitDriver) Query(ctx context.Context, query string, args, v any) error {
+	return d.read.Query(ctx, query, args, v)
+}
+func (d *splitDriver) Tx(ctx context.Context) (dialect.Tx, error) { return d.write.Tx(ctx) }
+func (d *splitDriver) BeginTx(ctx context.Context, opts *sql.TxOptions) (dialect.Tx, error) {
+	return d.write.BeginTx(ctx, opts)
+}
+func (d *splitDriver) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return d.write.ExecContext(ctx, query, args...)
+}
+func (d *splitDriver) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return d.read.QueryContext(ctx, query, args...)
+}
+func (d *splitDriver) Close() error {
+	d.once.Do(func() {
+		werr := d.write.Close()
+		rerr := d.read.Close()
+		if werr != nil {
+			d.err = werr
+		} else {
+			d.err = rerr
+		}
+	})
+	return d.err
 }
 
 // Open creates the ent client for the configured dialect.
@@ -66,9 +105,7 @@ func Open(_ context.Context, opts Options) (*DB, error) {
 	}
 
 	var (
-		db  *sql.DB
 		drv dialect.Driver
-		err error
 	)
 	switch driver {
 	case dialect.SQLite:
@@ -79,27 +116,44 @@ func Open(_ context.Context, opts Options) (*DB, error) {
 		if !strings.Contains(path, "://") && !strings.HasPrefix(path, "file:") {
 			path = buildSQLiteDSN(path)
 		}
-		db, err = sql.Open("sqlite", path)
+		writeDB, err := sql.Open("sqlite", path)
 		if err != nil {
-			return nil, fmt.Errorf("open sqlite: %w", err)
+			return nil, fmt.Errorf("open sqlite write pool: %w", err)
 		}
-		drv = entsql.OpenDB(dialect.SQLite, db)
+		writeDB.SetMaxOpenConns(1)
+		writeDB.SetMaxIdleConns(1)
+		writeDB.SetConnMaxLifetime(30 * time.Minute)
+		writeDB.SetConnMaxIdleTime(5 * time.Minute)
+
+		readDB, err := sql.Open("sqlite", path)
+		if err != nil {
+			_ = writeDB.Close()
+			return nil, fmt.Errorf("open sqlite read pool: %w", err)
+		}
+		readDB.SetMaxOpenConns(maxOpen)
+		readDB.SetMaxIdleConns(maxOpen)
+		readDB.SetConnMaxLifetime(30 * time.Minute)
+		readDB.SetConnMaxIdleTime(5 * time.Minute)
+
+		drv = &splitDriver{
+			write: entsql.OpenDB(dialect.SQLite, writeDB),
+			read:  entsql.OpenDB(dialect.SQLite, readDB),
+		}
+		return &DB{Client: ent.NewClient(ent.Driver(drv)), SQL: writeDB}, nil
 	case dialect.Postgres:
-		db, err = sql.Open("pgx", opts.DSN)
+		db, err := sql.Open("pgx", opts.DSN)
 		if err != nil {
 			return nil, fmt.Errorf("open postgres: %w", err)
 		}
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(maxOpen)
+		db.SetConnMaxLifetime(30 * time.Minute)
+		db.SetConnMaxIdleTime(5 * time.Minute)
 		drv = entsql.OpenDB(dialect.Postgres, db)
+		return &DB{Client: ent.NewClient(ent.Driver(drv)), SQL: db}, nil
 	default:
 		return nil, fmt.Errorf("unsupported driver %q", driver)
 	}
-
-	db.SetMaxOpenConns(maxOpen)
-	db.SetMaxIdleConns(maxOpen)
-	db.SetConnMaxLifetime(30 * time.Minute)
-	db.SetConnMaxIdleTime(5 * time.Minute)
-
-	return &DB{Client: ent.NewClient(ent.Driver(drv)), SQL: db}, nil
 }
 
 func buildSQLiteDSN(path string) string {

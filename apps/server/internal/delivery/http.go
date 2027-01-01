@@ -1,6 +1,6 @@
 // Package delivery serves image bytes at /i/{shortId}/{filename} with
-// visibility-aware authorization, immutable caching for public objects and
-// short-lived HMAC signatures for private ones.
+// visibility-aware authorization, short revalidating caching for public objects
+// and short-lived HMAC signatures for private ones.
 package delivery
 
 import (
@@ -78,7 +78,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	img, err := h.DB.Image.Query().
-		Where(image.ShortIDEQ(shortID), image.DeletedAtIsNil()).
+		Where(image.ShortIDEQ(shortID)).
 		WithBlob(func(bq *ent.BlobQuery) { bq.WithVariants().WithPolicy() }).
 		Only(r.Context())
 	if ent.IsNotFound(err) {
@@ -90,7 +90,15 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if string(img.Visibility) == "private" && !h.authorized(r, img) {
+	trashed := img.DeletedAt != nil
+	if trashed {
+		// Trashed images are only visible to their owner/admin identity.
+		// Share cookies, signed URLs and anonymous requests stay 404.
+		if !h.identityAuthorized(r, img) {
+			api.WriteError(w, r, api.NewError(http.StatusNotFound, "NOT_FOUND", "资源不存在。"))
+			return
+		}
+	} else if string(img.Visibility) == "private" && !h.authorized(r, img) {
 		// Deliberately vague: private images are indistinguishable from
 		// missing ones for strangers.
 		api.WriteError(w, r, api.NewError(http.StatusNotFound, "NOT_FOUND", "资源不存在。"))
@@ -100,13 +108,16 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 	key, mime := selectVariant(img, variant)
 	b := img.Edges.Blob
 
-	etag := `"` + b.Sha256[:16] + "-" + variant + `"`
+	etag := `"` + b.Sha256[:16] + "-" + variant + "-" + string(img.Visibility) + "-" + strconv.FormatInt(img.UpdatedAt.UnixNano(), 10) + `"`
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
 	w.Header().Set("Content-Type", mime)
 
-	if string(img.Visibility) == "public" {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if string(img.Visibility) == "public" && !trashed {
+		// Public objects are revalidated after a short TTL so visibility
+		// changes and trash operations take effect promptly (no immutable
+		// one-year cache bypass).
+		w.Header().Set("Cache-Control", "public, max-age=300, must-revalidate")
 	} else {
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
@@ -138,21 +149,29 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, body)
 }
 
+// identityAuthorized checks owner/admin authority carried by the request
+// identity itself (session or bearer token), without share or signed URLs.
+func (h *Handler) identityAuthorized(r *http.Request, img *ent.Image) bool {
+	id := auth.FromContext(r.Context())
+	if id == nil {
+		return false
+	}
+	if id.AuthType == auth.AuthTypeSession {
+		return id.IsAdmin() || id.UserID == img.OwnerID
+	}
+	if id.HasScope(auth.ScopeImagesRead) {
+		// Bearer tokens need images:read; reading across owners needs the
+		// admin scope on top of the admin role.
+		return id.UserID == img.OwnerID || id.HasScope(auth.ScopeAdmin)
+	}
+	return false
+}
+
 // authorized decides private-image access: owner/admin session or token,
 // valid HMAC signature, or a share cookie covering an album of the image.
 func (h *Handler) authorized(r *http.Request, img *ent.Image) bool {
-	if id := auth.FromContext(r.Context()); id != nil {
-		if id.AuthType == auth.AuthTypeSession {
-			if id.IsAdmin() || id.UserID == img.OwnerID {
-				return true
-			}
-		} else if id.HasScope(auth.ScopeImagesRead) {
-			// Bearer tokens need images:read; reading across owners needs the
-			// admin scope on top of the admin role.
-			if id.UserID == img.OwnerID || id.HasScope(auth.ScopeAdmin) {
-				return true
-			}
-		}
+	if h.identityAuthorized(r, img) {
+		return true
 	}
 	if sig := r.URL.Query().Get("s"); sig != "" {
 		if exp, err := strconv.ParseInt(r.URL.Query().Get("e"), 10, 64); err == nil {

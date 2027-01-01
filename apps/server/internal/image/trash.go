@@ -135,12 +135,29 @@ func (s *Service) purgeImage(ctx context.Context, img *ent.Image) error {
 	if after.RefCount > 0 {
 		return nil
 	}
-	return s.reclaimBlob(ctx, after, img.Edges.Blob)
+	return s.reclaimBlob(ctx, after.ID, after.Sha256)
 }
 
-// reclaimBlob removes zero-reference blob objects and rows. Storage failures
-// are logged and retried by the next GC cycle (blob stays at ref_count 0).
-func (s *Service) reclaimBlob(ctx context.Context, fresh *ent.Blob, loaded *ent.Blob) error {
+// reclaimBlob removes zero-reference blob objects and rows under the shared
+// content lock so a concurrent dedup upload cannot attach to a blob whose
+// files are being deleted. Storage failures leave ref_count 0 for retry.
+func (s *Service) reclaimBlob(ctx context.Context, blobID, sha string) error {
+	unlock := uploadLocks.lock(sha)
+	defer unlock()
+
+	fresh, err := s.DB.Blob.Query().
+		Where(blob.ID(blobID)).
+		WithVariants().
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fresh.RefCount > 0 {
+		return nil
+	}
 	policy, err := s.DB.StoragePolicy.Get(ctx, fresh.StoragePolicyID)
 	if err != nil {
 		return err
@@ -154,10 +171,8 @@ func (s *Service) reclaimBlob(ctx context.Context, fresh *ent.Blob, loaded *ent.
 	if fresh.OriginalKey != nil && *fresh.OriginalKey != "" {
 		keys = append(keys, *fresh.OriginalKey)
 	}
-	if loaded != nil {
-		for _, v := range loaded.Edges.Variants {
-			keys = append(keys, v.StorageKey)
-		}
+	for _, v := range fresh.Edges.Variants {
+		keys = append(keys, v.StorageKey)
 	}
 	var failed bool
 	for _, k := range keys {
@@ -170,7 +185,7 @@ func (s *Service) reclaimBlob(ctx context.Context, fresh *ent.Blob, loaded *ent.
 	}
 	return db.RunTx(ctx, s.DB.Client, func(tx *ent.Tx) error {
 		if _, err := tx.BlobVariant.Delete().
-			Where(blobvariant.StorageKeyIn(keys...)).Exec(ctx); err != nil {
+			Where(blobvariant.BlobIDEQ(fresh.ID)).Exec(ctx); err != nil {
 			return err
 		}
 		// Only delete the blob row when still unreferenced.
@@ -207,13 +222,12 @@ func (s *Service) PurgeExpired(ctx context.Context) (int, error) {
 	grace := time.Now().UTC().Add(-10 * time.Minute)
 	stale, err := s.DB.Blob.Query().
 		Where(blob.RefCountEQ(0), blob.CreatedAtLTE(grace)).
-		WithVariants().
 		All(ctx)
 	if err != nil {
 		return n, err
 	}
 	for _, b := range stale {
-		_ = s.reclaimBlob(ctx, b, b)
+		_ = s.reclaimBlob(ctx, b.ID, b.Sha256)
 	}
 	return n, nil
 }

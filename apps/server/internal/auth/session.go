@@ -139,27 +139,27 @@ func (m *Manager) IdentityFromSession(ctx context.Context, s *ent.Session) (*Ide
 }
 
 // SetCookie writes the session cookie on the response.
-func SetCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
+func SetCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time, trustProxy bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   isHTTPS(r, trustProxy),
 		Expires:  expires,
 	})
 }
 
 // ClearCookie removes the session cookie.
-func ClearCookie(w http.ResponseWriter, r *http.Request) {
+func ClearCookie(w http.ResponseWriter, r *http.Request, trustProxy bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   isHTTPS(r, trustProxy),
 		MaxAge:   -1,
 	})
 }
@@ -173,8 +173,14 @@ func CSRFTokenFromRequest(r *http.Request) string {
 	return c.Value
 }
 
-func isHTTPS(r *http.Request) bool {
-	return r != nil && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+func isHTTPS(r *http.Request, trustProxy bool) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	return trustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func truncate(s string, max int) string {
