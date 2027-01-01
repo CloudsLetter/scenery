@@ -10,21 +10,16 @@ import (
 	"testing"
 )
 
-// export mimics the file layout `next build` writes to out/ for the routes
-// this handler must map.
-func export(t *testing.T) string {
+// dist mimics the file layout `vite build` writes to apps/web/dist.
+func dist(t *testing.T) string {
 	t.Helper()
 	files := map[string]string{
-		"index.html":            "<html>home</html>",
-		"404.html":              "<html>gone</html>",
-		"gallery.html":          "<html>gallery</html>",
-		"gallery.txt":           "flight-payload",
-		"image/_shell.html":     "<html>image shell</html>",
-		"albums/_shell.html":    "<html>album shell</html>",
-		"s/_shell.html":         "<html>share shell</html>",
-		"_next/static/chunk.js": "console.log(1)",
-		"_next/static/app.css":  "body{color:red}",
-		"favicon.ico":           "icon",
+		"index.html":                    "<html><div id=\"root\"></div></html>",
+		"assets/index-abc123.js":        "console.log(1)",
+		"assets/index-abc123.css":       "body{color:red}",
+		"assets/inter-latin-wght.woff2": "font-bytes",
+		"demo/photo-1.jpg":              "jpeg-bytes",
+		"favicon.ico":                   "icon",
 	}
 	dir := t.TempDir()
 	for name, body := range files {
@@ -46,14 +41,55 @@ func do(t *testing.T, h *Handler, method, target string) *httptest.ResponseRecor
 	return rec
 }
 
-func TestServesExportedDocuments(t *testing.T) {
-	h := New(export(t))
+func TestServesSPADocumentForNavigationRoutes(t *testing.T) {
+	h := New(dist(t))
+	const want = "<html><div id=\"root\"></div></html>"
 
-	for _, tc := range []struct{ path, want string }{
-		{"/", "<html>home</html>"},
-		{"/index.html", "<html>home</html>"},
-		{"/gallery", "<html>gallery</html>"},
-		{"/gallery.html", "<html>gallery</html>"},
+	for _, target := range []string{
+		"/",
+		"/index.html",
+		"/gallery",
+		"/gallery?q=smoke",
+		"/image/abc123",
+		"/albums/xyz/images",
+		"/s/SHARE-CODE",
+		"/admin/users",
+		"/definitely/not/here",
+	} {
+		rec := do(t, h, http.MethodGet, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, want 200", target, rec.Code)
+		}
+		if got := rec.Body.String(); got != want {
+			t.Fatalf("%s: body %q, want %q", target, got, want)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s: content-type %q, want text/html", target, ct)
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: missing nosniff", target)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("%s: cache-control %q, want no-cache", target, cc)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") ||
+			!strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+			t.Fatalf("%s: missing CSP, got %q", target, csp)
+		}
+	}
+}
+
+func TestServesExistingStaticAssets(t *testing.T) {
+	h := New(dist(t))
+
+	for _, tc := range []struct {
+		path, want, cache string
+	}{
+		{"/assets/index-abc123.js", "console.log(1)", "public, max-age=31536000, immutable"},
+		{"/assets/index-abc123.css", "body{color:red}", "public, max-age=31536000, immutable"},
+		{"/assets/inter-latin-wght.woff2", "font-bytes", "public, max-age=31536000, immutable"},
+		{"/demo/photo-1.jpg", "jpeg-bytes", "public, max-age=86400"},
+		{"/favicon.ico", "icon", "no-cache"},
 	} {
 		rec := do(t, h, http.MethodGet, tc.path)
 		if rec.Code != http.StatusOK {
@@ -62,76 +98,41 @@ func TestServesExportedDocuments(t *testing.T) {
 		if got := rec.Body.String(); got != tc.want {
 			t.Fatalf("%s: body %q, want %q", tc.path, got, tc.want)
 		}
-		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-			t.Fatalf("%s: content-type %q, want text/html", tc.path, ct)
+		if cc := rec.Header().Get("Cache-Control"); cc != tc.cache {
+			t.Fatalf("%s: cache-control %q, want %q", tc.path, cc, tc.cache)
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("%s: missing nosniff", tc.path)
 		}
-		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
-			t.Fatalf("%s: cache-control %q, want no-cache", tc.path, cc)
-		}
-		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
-			t.Fatalf("%s: missing CSP, got %q", tc.path, csp)
-		}
 	}
 }
 
-func TestDynamicRouteFallsBackToShell(t *testing.T) {
-	h := New(export(t))
+func TestMissingStaticResourcesStay404(t *testing.T) {
+	h := New(dist(t))
 
-	for _, tc := range []struct{ path, want string }{
-		{"/image/abc123", "<html>image shell</html>"},
-		{"/image/abc123?size=1", "<html>image shell</html>"},
-		{"/albums/xyz", "<html>album shell</html>"},
-		{"/s/SHARE-CODE", "<html>share shell</html>"},
+	for _, target := range []string{
+		"/assets/missing.js",
+		"/assets/",
+		"/demo/missing.jpg",
+		"/missing.png",
+		"/gallery.txt",
+		"/image/abc123.txt",
 	} {
-		rec := do(t, h, http.MethodGet, tc.path)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: status %d, want 200", tc.path, rec.Code)
+		rec := do(t, h, http.MethodGet, target)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: status %d, want 404", target, rec.Code)
 		}
-		if got := rec.Body.String(); got != tc.want {
-			t.Fatalf("%s: body %q, want %q", tc.path, got, tc.want)
+		if strings.Contains(rec.Body.String(), "<div id=\"root\">") {
+			t.Fatalf("%s served index.html for a missing static resource", target)
 		}
-	}
-}
-
-func TestRSCPayloadRequestsAreExactMatch(t *testing.T) {
-	h := New(export(t))
-
-	rec := do(t, h, http.MethodGet, "/gallery.txt")
-	if rec.Code != http.StatusOK || rec.Body.String() != "flight-payload" {
-		t.Fatalf("/gallery.txt: %d %q", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
-		t.Fatalf("/gallery.txt content-type %q, want text/plain", ct)
-	}
-
-	// A .txt miss must answer 404 (never the shell document): the client
-	// turns that into a full page load of the shell instead.
-	rec = do(t, h, http.MethodGet, "/image/abc123.txt")
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("/image/abc123.txt: status %d, want 404", rec.Code)
-	}
-	if strings.Contains(rec.Body.String(), "image shell") {
-		t.Fatalf("/image/abc123.txt served the shell document for a payload request")
-	}
-}
-
-func TestUnknownPathServesExported404(t *testing.T) {
-	h := New(export(t))
-
-	rec := do(t, h, http.MethodGet, "/definitely/not/here")
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status %d, want 404", rec.Code)
-	}
-	if got := rec.Body.String(); got != "<html>gone</html>" {
-		t.Fatalf("body %q, want exported 404 document", got)
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: missing nosniff", target)
+		}
 	}
 }
 
 func TestUnknownAPIAndDeliveryPathsStayJSON(t *testing.T) {
-	h := New(export(t))
+	h := New(dist(t))
 
 	for _, target := range []string{"/api", "/api/v1/nope", "/i", "/i/abc/file.jpg"} {
 		rec := do(t, h, http.MethodGet, target)
@@ -147,26 +148,14 @@ func TestUnknownAPIAndDeliveryPathsStayJSON(t *testing.T) {
 	}
 }
 
-func TestCacheHeadersForHashedAssets(t *testing.T) {
-	h := New(export(t))
-
-	rec := do(t, h, http.MethodGet, "/_next/static/chunk.js")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200", rec.Code)
-	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
-		t.Fatalf("cache-control %q, want immutable", cc)
-	}
-}
-
 // X-Content-Type-Options: nosniff makes the browser refuse CSS/JS served with
 // a sniffed text/plain type, so the real MIME must reach the wire.
 func TestAssetContentTypesSurviveNosniff(t *testing.T) {
-	h := New(export(t))
+	h := New(dist(t))
 
 	for _, tc := range []struct{ path, want string }{
-		{"/_next/static/app.css", "text/css"},
-		{"/_next/static/chunk.js", "text/javascript"},
+		{"/assets/index-abc123.css", "text/css"},
+		{"/assets/index-abc123.js", "text/javascript"},
 	} {
 		rec := do(t, h, http.MethodGet, tc.path)
 		if rec.Code != http.StatusOK {
@@ -179,21 +168,24 @@ func TestAssetContentTypesSurviveNosniff(t *testing.T) {
 }
 
 func TestPathTraversalNeverEscapesTheRoot(t *testing.T) {
-	h := New(export(t))
+	h := New(dist(t))
 
 	for _, target := range []string{"/../../etc/passwd", "/..%2f..%2fetc/passwd", "/%2e%2e/%2e%2e/etc/passwd"} {
 		rec := do(t, h, http.MethodGet, target)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: status %d, want 404", target, rec.Code)
 		}
+		if strings.Contains(rec.Body.String(), "<div id=\"root\">") {
+			t.Fatalf("%s fell back to index.html", target)
+		}
 		if strings.Contains(rec.Body.String(), "root:") {
-			t.Fatalf("%s: served a file outside the export root", target)
+			t.Fatalf("%s: served a file outside the dist root", target)
 		}
 	}
 }
 
 func TestMethodsOtherThanGetHeadAreRejected(t *testing.T) {
-	h := New(export(t))
+	h := New(dist(t))
 
 	rec := do(t, h, http.MethodPost, "/")
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -205,7 +197,7 @@ func TestMethodsOtherThanGetHeadAreRejected(t *testing.T) {
 }
 
 func TestHeadHasNoBody(t *testing.T) {
-	h := New(export(t))
+	h := New(dist(t))
 
 	rec := do(t, h, http.MethodHead, "/gallery")
 	if rec.Code != http.StatusOK {
