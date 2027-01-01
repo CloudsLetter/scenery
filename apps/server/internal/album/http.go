@@ -44,7 +44,9 @@ func (h *Handlers) owned(r *http.Request, shortID string) (*ent.Album, error) {
 	id := auth.FromContext(r.Context())
 	a, err := h.DB.Album.Query().
 		Where(album.ShortIDEQ(shortID), album.OwnerIDEQ(id.UserID)).
-		WithCoverImage().
+		WithCoverImage(func(q *ent.ImageQuery) {
+			q.WithBlob()
+		}).
 		Only(r.Context())
 	if ent.IsNotFound(err) {
 		return nil, api.ErrNotFound("相册不存在。")

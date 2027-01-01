@@ -72,6 +72,24 @@ func TestAlbumShareDeliveryFlow(t *testing.T) {
 	if patched["cover"] == nil {
 		t.Fatalf("cover not set: %v", patched)
 	}
+	patchedCover := patched["cover"].(map[string]any)
+	if u, _ := patchedCover["thumb_url"].(string); u == "" {
+		t.Fatalf("cover thumb_url empty in patch response: %v", patchedCover)
+	}
+
+	// Album detail must expose the cover thumbnail URL as well.
+	rg := a.do(t, "GET", "/api/v1/albums/"+albumShort, nil, nil, c)
+	assertStatus(t, "album get", rg.status, 200, rg.body)
+	cover, ok := rg.data(t)["cover"].(map[string]any)
+	if !ok {
+		t.Fatalf("album detail cover missing: %v", rg.data(t))
+	}
+	thumbURL, _ := cover["thumb_url"].(string)
+	if thumbURL == "" {
+		t.Fatalf("album detail cover thumb_url empty: %v", cover)
+	}
+	thumb := a.do(t, "GET", thumbURL, nil, nil, c)
+	assertStatus(t, "cover thumb", thumb.status, 200, thumb.body)
 
 	// Album listing & image listing.
 	rl := a.do(t, "GET", "/api/v1/albums", nil, nil, c)
