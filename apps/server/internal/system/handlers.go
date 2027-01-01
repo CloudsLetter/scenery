@@ -45,6 +45,8 @@ type Handlers struct {
 	SetupLimiter   *api.RateLimiter
 	TrustProxy     bool
 	TrustProxyHops int
+	SSOEnabled     bool
+	SSODisplayName string
 }
 
 // Route mounts the system endpoints.
@@ -67,6 +69,8 @@ type bootstrapDTO struct {
 	AllowedMimes     []string `json:"allowed_mimes"`
 	MaxFileBytes     int64    `json:"max_file_bytes"`
 	AvifAvailable    bool     `json:"avif_available"`
+	SSOEnabled       bool     `json:"sso_enabled"`
+	SSODisplayName   string   `json:"sso_display_name"`
 }
 
 func (h *Handlers) avifAvailable() bool {
@@ -87,6 +91,8 @@ func (h *Handlers) bootstrap(w http.ResponseWriter, r *http.Request) {
 		AllowedMimes:     allowedMimesFor(h.avifAvailable()),
 		MaxFileBytes:     DefaultMaxFileBytes,
 		AvifAvailable:    h.avifAvailable(),
+		SSOEnabled:       !required && h.SSOEnabled,
+		SSODisplayName:   h.SSODisplayName,
 	}
 	if !required {
 		// Surface the default policy's limits once the site is initialized.

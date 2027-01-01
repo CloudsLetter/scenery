@@ -9,6 +9,7 @@ import (
 	"scenery/server/ent/auditlog"
 	"scenery/server/ent/blob"
 	"scenery/server/ent/blobvariant"
+	"scenery/server/ent/group"
 	"scenery/server/ent/image"
 	"scenery/server/ent/schema"
 	"scenery/server/ent/session"
@@ -240,6 +241,34 @@ func init() {
 	blobvariant.DefaultID = blobvariantDescID.Default.(func() string)
 	// blobvariant.IDValidator is a validator for the "id" field. It is called by the builders before save.
 	blobvariant.IDValidator = blobvariantDescID.Validators[0].(func(string) error)
+	groupFields := schema.Group{}.Fields()
+	_ = groupFields
+	// groupDescName is the schema descriptor for name field.
+	groupDescName := groupFields[1].Descriptor()
+	// group.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	group.NameValidator = groupDescName.Validators[0].(func(string) error)
+	// groupDescDescription is the schema descriptor for description field.
+	groupDescDescription := groupFields[2].Descriptor()
+	// group.DefaultDescription holds the default value on creation for the description field.
+	group.DefaultDescription = groupDescDescription.Default.(string)
+	// group.DescriptionValidator is a validator for the "description" field. It is called by the builders before save.
+	group.DescriptionValidator = groupDescDescription.Validators[0].(func(string) error)
+	// groupDescCreatedAt is the schema descriptor for created_at field.
+	groupDescCreatedAt := groupFields[4].Descriptor()
+	// group.DefaultCreatedAt holds the default value on creation for the created_at field.
+	group.DefaultCreatedAt = groupDescCreatedAt.Default.(func() time.Time)
+	// groupDescUpdatedAt is the schema descriptor for updated_at field.
+	groupDescUpdatedAt := groupFields[5].Descriptor()
+	// group.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	group.DefaultUpdatedAt = groupDescUpdatedAt.Default.(func() time.Time)
+	// group.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	group.UpdateDefaultUpdatedAt = groupDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// groupDescID is the schema descriptor for id field.
+	groupDescID := groupFields[0].Descriptor()
+	// group.DefaultID holds the default value on creation for the id field.
+	group.DefaultID = groupDescID.Default.(func() string)
+	// group.IDValidator is a validator for the "id" field. It is called by the builders before save.
+	group.IDValidator = groupDescID.Validators[0].(func(string) error)
 	imageFields := schema.Image{}.Fields()
 	_ = imageFields
 	// imageDescShortID is the schema descriptor for short_id field.
@@ -404,8 +433,16 @@ func init() {
 	userDescCreatedAt := userFields[8].Descriptor()
 	// user.DefaultCreatedAt holds the default value on creation for the created_at field.
 	user.DefaultCreatedAt = userDescCreatedAt.Default.(func() time.Time)
+	// userDescSSOIssuer is the schema descriptor for sso_issuer field.
+	userDescSSOIssuer := userFields[10].Descriptor()
+	// user.SSOIssuerValidator is a validator for the "sso_issuer" field. It is called by the builders before save.
+	user.SSOIssuerValidator = userDescSSOIssuer.Validators[0].(func(string) error)
+	// userDescSSOSubject is the schema descriptor for sso_subject field.
+	userDescSSOSubject := userFields[11].Descriptor()
+	// user.SSOSubjectValidator is a validator for the "sso_subject" field. It is called by the builders before save.
+	user.SSOSubjectValidator = userDescSSOSubject.Validators[0].(func(string) error)
 	// userDescDefaultPolicyID is the schema descriptor for default_policy_id field.
-	userDescDefaultPolicyID := userFields[10].Descriptor()
+	userDescDefaultPolicyID := userFields[12].Descriptor()
 	// user.DefaultPolicyIDValidator is a validator for the "default_policy_id" field. It is called by the builders before save.
 	user.DefaultPolicyIDValidator = userDescDefaultPolicyID.Validators[0].(func(string) error)
 	// userDescID is the schema descriptor for id field.

@@ -24,6 +24,8 @@ type Tx struct {
 	Blob *BlobClient
 	// BlobVariant is the client for interacting with the BlobVariant builders.
 	BlobVariant *BlobVariantClient
+	// Group is the client for interacting with the Group builders.
+	Group *GroupClient
 	// Image is the client for interacting with the Image builders.
 	Image *ImageClient
 	// Session is the client for interacting with the Session builders.
@@ -171,6 +173,7 @@ func (tx *Tx) init() {
 	tx.AuditLog = NewAuditLogClient(tx.config)
 	tx.Blob = NewBlobClient(tx.config)
 	tx.BlobVariant = NewBlobVariantClient(tx.config)
+	tx.Group = NewGroupClient(tx.config)
 	tx.Image = NewImageClient(tx.config)
 	tx.Session = NewSessionClient(tx.config)
 	tx.StoragePolicy = NewStoragePolicyClient(tx.config)

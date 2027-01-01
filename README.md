@@ -9,7 +9,7 @@ Scenery 面向个人开发者、独立创作者、摄影爱好者与技术团队
 - **安全上传管道**：魔数校验、解压炸弹防御、EXIF/GPS 隐私剥离（libvips）、SHA-256 物理去重与引用计数。
 - **SaaS 级视觉**：Precision Studio 设计语言（Linear / Vercel / Raycast 基因），浅色 / 深色 / 跟随系统三态主题，沉浸式灯箱与 `⌘K` 命令面板。
 - **高效分发**：Raw / Markdown / HTML / BBCode 四格式秒拷、WebP 转换与缩略图、自定义访问域名。
-- **多用户治理**：管理员初始化向导、注册开关、角色与存储配额、API Token 细粒度作用域、操作审计日志。
+- **多用户治理**：管理员初始化向导、注册开关、角色与存储配额、用户组细粒度权限、OIDC 单点登录（SSO）、API Token 细粒度作用域、操作审计日志。
 - **多存储驱动**：本地文件系统开箱即用，S3 兼容驱动覆盖 AWS S3 / MinIO / Cloudflare R2。
 - **轻量部署**：单二进制 + 单卷，Docker / Compose / Kubernetes / Helm 全套交付物。
 

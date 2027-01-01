@@ -32,14 +32,14 @@ func TestMigrateIdempotent(t *testing.T) {
 		t.Fatalf("second migrate: %v", err)
 	}
 
-	// 11 domain tables + schema_migrations.
+	// 13 domain tables + schema_migrations.
 	var tables int
 	if err := d.SQL.QueryRowContext(ctx,
 		`SELECT count(*) FROM sqlite_master WHERE type = 'table'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 12 {
-		t.Fatalf("expected 12 tables, got %d", tables)
+	if tables != 14 {
+		t.Fatalf("expected 14 tables, got %d", tables)
 	}
 
 	// Migration recorded exactly once.
@@ -48,8 +48,8 @@ func TestMigrateIdempotent(t *testing.T) {
 		`SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 2 {
-		t.Fatalf("expected 2 recorded migrations, got %d", versions)
+	if versions != 3 {
+		t.Fatalf("expected 3 recorded migrations, got %d", versions)
 	}
 }
 

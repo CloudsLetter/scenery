@@ -36,6 +36,10 @@ type User struct {
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// LastLoginAt holds the value of the "last_login_at" field.
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	// SSOIssuer holds the value of the "sso_issuer" field.
+	SSOIssuer *string `json:"sso_issuer,omitempty"`
+	// SSOSubject holds the value of the "sso_subject" field.
+	SSOSubject *string `json:"sso_subject,omitempty"`
 	// DefaultPolicyID holds the value of the "default_policy_id" field.
 	DefaultPolicyID *string `json:"default_policy_id,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -56,11 +60,13 @@ type UserEdges struct {
 	Albums []*Album `json:"albums,omitempty"`
 	// AuditLogs holds the value of the audit_logs edge.
 	AuditLogs []*AuditLog `json:"audit_logs,omitempty"`
+	// Groups holds the value of the groups edge.
+	Groups []*Group `json:"groups,omitempty"`
 	// DefaultPolicy holds the value of the default_policy edge.
 	DefaultPolicy *StoragePolicy `json:"default_policy,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [6]bool
+	loadedTypes [7]bool
 }
 
 // SessionsOrErr returns the Sessions value or an error if the edge
@@ -108,12 +114,21 @@ func (e UserEdges) AuditLogsOrErr() ([]*AuditLog, error) {
 	return nil, &NotLoadedError{edge: "audit_logs"}
 }
 
+// GroupsOrErr returns the Groups value or an error if the edge
+// was not loaded in eager-loading.
+func (e UserEdges) GroupsOrErr() ([]*Group, error) {
+	if e.loadedTypes[5] {
+		return e.Groups, nil
+	}
+	return nil, &NotLoadedError{edge: "groups"}
+}
+
 // DefaultPolicyOrErr returns the DefaultPolicy value or an error if the edge
 // was not loaded in eager-loading, or loaded but was not found.
 func (e UserEdges) DefaultPolicyOrErr() (*StoragePolicy, error) {
 	if e.DefaultPolicy != nil {
 		return e.DefaultPolicy, nil
-	} else if e.loadedTypes[5] {
+	} else if e.loadedTypes[6] {
 		return nil, &NotFoundError{label: storagepolicy.Label}
 	}
 	return nil, &NotLoadedError{edge: "default_policy"}
@@ -126,7 +141,7 @@ func (*User) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case user.FieldQuotaBytes, user.FieldUsedBytes:
 			values[i] = new(sql.NullInt64)
-		case user.FieldID, user.FieldEmail, user.FieldUsername, user.FieldPasswordHash, user.FieldRole, user.FieldStatus, user.FieldDefaultPolicyID:
+		case user.FieldID, user.FieldEmail, user.FieldUsername, user.FieldPasswordHash, user.FieldRole, user.FieldStatus, user.FieldSSOIssuer, user.FieldSSOSubject, user.FieldDefaultPolicyID:
 			values[i] = new(sql.NullString)
 		case user.FieldCreatedAt, user.FieldLastLoginAt:
 			values[i] = new(sql.NullTime)
@@ -206,6 +221,20 @@ func (u *User) assignValues(columns []string, values []any) error {
 				u.LastLoginAt = new(time.Time)
 				*u.LastLoginAt = value.Time
 			}
+		case user.FieldSSOIssuer:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field sso_issuer", values[i])
+			} else if value.Valid {
+				u.SSOIssuer = new(string)
+				*u.SSOIssuer = value.String
+			}
+		case user.FieldSSOSubject:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field sso_subject", values[i])
+			} else if value.Valid {
+				u.SSOSubject = new(string)
+				*u.SSOSubject = value.String
+			}
 		case user.FieldDefaultPolicyID:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field default_policy_id", values[i])
@@ -249,6 +278,11 @@ func (u *User) QueryAlbums() *AlbumQuery {
 // QueryAuditLogs queries the "audit_logs" edge of the User entity.
 func (u *User) QueryAuditLogs() *AuditLogQuery {
 	return NewUserClient(u.config).QueryAuditLogs(u)
+}
+
+// QueryGroups queries the "groups" edge of the User entity.
+func (u *User) QueryGroups() *GroupQuery {
+	return NewUserClient(u.config).QueryGroups(u)
 }
 
 // QueryDefaultPolicy queries the "default_policy" edge of the User entity.
@@ -305,6 +339,16 @@ func (u *User) String() string {
 	if v := u.LastLoginAt; v != nil {
 		builder.WriteString("last_login_at=")
 		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := u.SSOIssuer; v != nil {
+		builder.WriteString("sso_issuer=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	if v := u.SSOSubject; v != nil {
+		builder.WriteString("sso_subject=")
+		builder.WriteString(*v)
 	}
 	builder.WriteString(", ")
 	if v := u.DefaultPolicyID; v != nil {

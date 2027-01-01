@@ -9,6 +9,7 @@ import (
 	"scenery/server/ent/album"
 	"scenery/server/ent/apitoken"
 	"scenery/server/ent/auditlog"
+	"scenery/server/ent/group"
 	"scenery/server/ent/image"
 	"scenery/server/ent/session"
 	"scenery/server/ent/storagepolicy"
@@ -128,6 +129,34 @@ func (uc *UserCreate) SetNillableLastLoginAt(t *time.Time) *UserCreate {
 	return uc
 }
 
+// SetSSOIssuer sets the "sso_issuer" field.
+func (uc *UserCreate) SetSSOIssuer(s string) *UserCreate {
+	uc.mutation.SetSSOIssuer(s)
+	return uc
+}
+
+// SetNillableSSOIssuer sets the "sso_issuer" field if the given value is not nil.
+func (uc *UserCreate) SetNillableSSOIssuer(s *string) *UserCreate {
+	if s != nil {
+		uc.SetSSOIssuer(*s)
+	}
+	return uc
+}
+
+// SetSSOSubject sets the "sso_subject" field.
+func (uc *UserCreate) SetSSOSubject(s string) *UserCreate {
+	uc.mutation.SetSSOSubject(s)
+	return uc
+}
+
+// SetNillableSSOSubject sets the "sso_subject" field if the given value is not nil.
+func (uc *UserCreate) SetNillableSSOSubject(s *string) *UserCreate {
+	if s != nil {
+		uc.SetSSOSubject(*s)
+	}
+	return uc
+}
+
 // SetDefaultPolicyID sets the "default_policy_id" field.
 func (uc *UserCreate) SetDefaultPolicyID(s string) *UserCreate {
 	uc.mutation.SetDefaultPolicyID(s)
@@ -229,6 +258,21 @@ func (uc *UserCreate) AddAuditLogs(a ...*AuditLog) *UserCreate {
 		ids[i] = a[i].ID
 	}
 	return uc.AddAuditLogIDs(ids...)
+}
+
+// AddGroupIDs adds the "groups" edge to the Group entity by IDs.
+func (uc *UserCreate) AddGroupIDs(ids ...string) *UserCreate {
+	uc.mutation.AddGroupIDs(ids...)
+	return uc
+}
+
+// AddGroups adds the "groups" edges to the Group entity.
+func (uc *UserCreate) AddGroups(g ...*Group) *UserCreate {
+	ids := make([]string, len(g))
+	for i := range g {
+		ids[i] = g[i].ID
+	}
+	return uc.AddGroupIDs(ids...)
 }
 
 // SetDefaultPolicy sets the "default_policy" edge to the StoragePolicy entity.
@@ -362,6 +406,16 @@ func (uc *UserCreate) check() error {
 	if _, ok := uc.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "User.created_at"`)}
 	}
+	if v, ok := uc.mutation.SSOIssuer(); ok {
+		if err := user.SSOIssuerValidator(v); err != nil {
+			return &ValidationError{Name: "sso_issuer", err: fmt.Errorf(`ent: validator failed for field "User.sso_issuer": %w`, err)}
+		}
+	}
+	if v, ok := uc.mutation.SSOSubject(); ok {
+		if err := user.SSOSubjectValidator(v); err != nil {
+			return &ValidationError{Name: "sso_subject", err: fmt.Errorf(`ent: validator failed for field "User.sso_subject": %w`, err)}
+		}
+	}
 	if v, ok := uc.mutation.DefaultPolicyID(); ok {
 		if err := user.DefaultPolicyIDValidator(v); err != nil {
 			return &ValidationError{Name: "default_policy_id", err: fmt.Errorf(`ent: validator failed for field "User.default_policy_id": %w`, err)}
@@ -443,6 +497,14 @@ func (uc *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 		_spec.SetField(user.FieldLastLoginAt, field.TypeTime, value)
 		_node.LastLoginAt = &value
 	}
+	if value, ok := uc.mutation.SSOIssuer(); ok {
+		_spec.SetField(user.FieldSSOIssuer, field.TypeString, value)
+		_node.SSOIssuer = &value
+	}
+	if value, ok := uc.mutation.SSOSubject(); ok {
+		_spec.SetField(user.FieldSSOSubject, field.TypeString, value)
+		_node.SSOSubject = &value
+	}
 	if nodes := uc.mutation.SessionsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.O2M,
@@ -516,6 +578,22 @@ func (uc *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(auditlog.FieldID, field.TypeString),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := uc.mutation.GroupsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
 			},
 		}
 		for _, k := range nodes {

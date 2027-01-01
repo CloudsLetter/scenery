@@ -35,6 +35,21 @@ type Config struct {
 	WriteTimeout   time.Duration
 	IdleTimeout    time.Duration
 	ShareLockout   time.Duration
+	OIDC           OIDCConfig
+}
+
+// OIDCConfig configures optional generic OpenID Connect SSO. When Issuer or
+// ClientID are empty SSO is disabled; otherwise both are required.
+type OIDCConfig struct {
+	Enabled        bool
+	Issuer         string
+	ClientID       string
+	ClientSecret   string
+	Scopes         string
+	DisplayName    string
+	AllowedDomains []string
+	AutoCreate     bool
+	SyncGroups     bool
 }
 
 const secretKeyFile = "secret.key"
@@ -55,6 +70,12 @@ func Load() (*Config, error) {
 		IdleTimeout:    envDurationOr("SCENERY_IDLE_TIMEOUT", 2*time.Minute),
 		ShareLockout:   envDurationOr("SCENERY_SHARE_LOCKOUT", 15*time.Minute),
 	}
+
+	oidc, err := loadOIDCConfig()
+	if err != nil {
+		return nil, err
+	}
+	cfg.OIDC = oidc
 
 	switch cfg.Driver {
 	case "sqlite3":
@@ -193,4 +214,50 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func loadOIDCConfig() (OIDCConfig, error) {
+	issuer := strings.TrimRight(strings.TrimSpace(os.Getenv("SCENERY_OIDC_ISSUER")), "/")
+	clientID := strings.TrimSpace(os.Getenv("SCENERY_OIDC_CLIENT_ID"))
+	if issuer == "" && clientID == "" {
+		return OIDCConfig{}, nil
+	}
+	if issuer == "" || clientID == "" {
+		return OIDCConfig{}, errors.New("SCENERY_OIDC_ISSUER and SCENERY_OIDC_CLIENT_ID must be set together")
+	}
+	u, err := url.Parse(issuer)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return OIDCConfig{}, fmt.Errorf("invalid SCENERY_OIDC_ISSUER %q", issuer)
+	}
+	scopes := strings.TrimSpace(os.Getenv("SCENERY_OIDC_SCOPES"))
+	if scopes == "" {
+		scopes = "openid email profile"
+	}
+	if !strings.Contains(" "+scopes+" ", " openid ") {
+		scopes = "openid " + scopes
+	}
+	displayName := strings.TrimSpace(os.Getenv("SCENERY_OIDC_DISPLAY_NAME"))
+	if displayName == "" {
+		displayName = "SSO"
+	}
+	var domains []string
+	if raw := strings.TrimSpace(os.Getenv("SCENERY_OIDC_ALLOWED_DOMAINS")); raw != "" {
+		for _, d := range strings.Split(raw, ",") {
+			d = strings.ToLower(strings.TrimSpace(d))
+			if d != "" {
+				domains = append(domains, strings.TrimPrefix(d, "@"))
+			}
+		}
+	}
+	return OIDCConfig{
+		Enabled:        true,
+		Issuer:         issuer,
+		ClientID:       clientID,
+		ClientSecret:   os.Getenv("SCENERY_OIDC_CLIENT_SECRET"),
+		Scopes:         scopes,
+		DisplayName:    displayName,
+		AllowedDomains: domains,
+		AutoCreate:     os.Getenv("SCENERY_OIDC_AUTO_CREATE") != "0",
+		SyncGroups:     os.Getenv("SCENERY_OIDC_SYNC_GROUPS") == "1",
+	}, nil
 }

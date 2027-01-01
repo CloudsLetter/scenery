@@ -34,6 +34,10 @@ const (
 	FieldCreatedAt = "created_at"
 	// FieldLastLoginAt holds the string denoting the last_login_at field in the database.
 	FieldLastLoginAt = "last_login_at"
+	// FieldSSOIssuer holds the string denoting the sso_issuer field in the database.
+	FieldSSOIssuer = "sso_issuer"
+	// FieldSSOSubject holds the string denoting the sso_subject field in the database.
+	FieldSSOSubject = "sso_subject"
 	// FieldDefaultPolicyID holds the string denoting the default_policy_id field in the database.
 	FieldDefaultPolicyID = "default_policy_id"
 	// EdgeSessions holds the string denoting the sessions edge name in mutations.
@@ -46,6 +50,8 @@ const (
 	EdgeAlbums = "albums"
 	// EdgeAuditLogs holds the string denoting the audit_logs edge name in mutations.
 	EdgeAuditLogs = "audit_logs"
+	// EdgeGroups holds the string denoting the groups edge name in mutations.
+	EdgeGroups = "groups"
 	// EdgeDefaultPolicy holds the string denoting the default_policy edge name in mutations.
 	EdgeDefaultPolicy = "default_policy"
 	// Table holds the table name of the user in the database.
@@ -85,6 +91,11 @@ const (
 	AuditLogsInverseTable = "audit_logs"
 	// AuditLogsColumn is the table column denoting the audit_logs relation/edge.
 	AuditLogsColumn = "actor_id"
+	// GroupsTable is the table that holds the groups relation/edge. The primary key declared below.
+	GroupsTable = "user_groups"
+	// GroupsInverseTable is the table name for the Group entity.
+	// It exists in this package in order to avoid circular dependency with the "group" package.
+	GroupsInverseTable = "groups"
 	// DefaultPolicyTable is the table that holds the default_policy relation/edge.
 	DefaultPolicyTable = "users"
 	// DefaultPolicyInverseTable is the table name for the StoragePolicy entity.
@@ -106,8 +117,16 @@ var Columns = []string{
 	FieldUsedBytes,
 	FieldCreatedAt,
 	FieldLastLoginAt,
+	FieldSSOIssuer,
+	FieldSSOSubject,
 	FieldDefaultPolicyID,
 }
+
+var (
+	// GroupsPrimaryKey and GroupsColumn2 are the table columns denoting the
+	// primary key for the groups relation (M2M).
+	GroupsPrimaryKey = []string{"user_id", "group_id"}
+)
 
 // ValidColumn reports if the column name is valid (part of the table columns).
 func ValidColumn(column string) bool {
@@ -140,6 +159,10 @@ var (
 	UsedBytesValidator func(int64) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
+	// SSOIssuerValidator is a validator for the "sso_issuer" field. It is called by the builders before save.
+	SSOIssuerValidator func(string) error
+	// SSOSubjectValidator is a validator for the "sso_subject" field. It is called by the builders before save.
+	SSOSubjectValidator func(string) error
 	// DefaultPolicyIDValidator is a validator for the "default_policy_id" field. It is called by the builders before save.
 	DefaultPolicyIDValidator func(string) error
 	// DefaultID holds the default value on creation for the "id" field.
@@ -253,6 +276,16 @@ func ByLastLoginAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastLoginAt, opts...).ToFunc()
 }
 
+// BySSOIssuer orders the results by the sso_issuer field.
+func BySSOIssuer(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSSOIssuer, opts...).ToFunc()
+}
+
+// BySSOSubject orders the results by the sso_subject field.
+func BySSOSubject(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSSOSubject, opts...).ToFunc()
+}
+
 // ByDefaultPolicyID orders the results by the default_policy_id field.
 func ByDefaultPolicyID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldDefaultPolicyID, opts...).ToFunc()
@@ -328,6 +361,20 @@ func ByAuditLogs(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 	}
 }
 
+// ByGroupsCount orders the results by groups count.
+func ByGroupsCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newGroupsStep(), opts...)
+	}
+}
+
+// ByGroups orders the results by groups terms.
+func ByGroups(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newGroupsStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
+
 // ByDefaultPolicyField orders the results by default_policy field.
 func ByDefaultPolicyField(field string, opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -367,6 +414,13 @@ func newAuditLogsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(AuditLogsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, AuditLogsTable, AuditLogsColumn),
+	)
+}
+func newGroupsStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(GroupsInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2M, false, GroupsTable, GroupsPrimaryKey...),
 	)
 }
 func newDefaultPolicyStep() *sqlgraph.Step {

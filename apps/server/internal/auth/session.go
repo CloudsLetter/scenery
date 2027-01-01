@@ -114,7 +114,7 @@ func (m *Manager) Revoke(ctx context.Context, token string) error {
 
 // IdentityFromSession loads the user and builds the request identity.
 func (m *Manager) IdentityFromSession(ctx context.Context, s *ent.Session) (*Identity, error) {
-	u, err := m.client.User.Query().Where(user.ID(s.UserID)).Only(ctx)
+	u, err := m.client.User.Query().Where(user.ID(s.UserID)).WithGroups().Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, errSessionInvalid
 	}
@@ -131,6 +131,7 @@ func (m *Manager) IdentityFromSession(ctx context.Context, s *ent.Session) (*Ide
 		Email:            u.Email,
 		Role:             string(u.Role),
 		Status:           string(u.Status),
+		Permissions:      EffectivePermissions(string(u.Role), u.Edges.Groups),
 		SessionTokenHash: s.TokenHash,
 		CSRFSecret:       s.CsrfSecret,
 		QuotaBytes:       u.QuotaBytes,

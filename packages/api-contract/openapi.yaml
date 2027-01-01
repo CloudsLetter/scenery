@@ -142,6 +142,40 @@ paths:
               schema: { $ref: "#/components/schemas/UserEnvelope" }
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/v1/auth/sso/start:
+    get:
+      tags: [auth]
+      operationId: ssoStart
+      summary: 发起 OIDC SSO 登录（302 跳转到身份提供方）
+      security: []
+      responses:
+        "302":
+          description: 跳转到 OIDC Authorization Endpoint
+          headers:
+            Location:
+              schema: { type: string }
+            Set-Cookie:
+              schema: { type: string }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/sso/callback:
+    get:
+      tags: [auth]
+      operationId: ssoCallback
+      summary: OIDC SSO 回调（校验 state/nonce/ID Token，签发会话后 302 到 /gallery）
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "302":
+          description: 登录成功跳转 /gallery，失败跳转 /login?sso_error=...
+          headers:
+            Location:
+              schema: { type: string }
+            Set-Cookie:
+              schema: { type: string }
 
   /api/v1/tokens:
     get:
@@ -619,6 +653,72 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UserEnvelope" }
 
+  /api/v1/admin/groups:
+    get:
+      tags: [admin]
+      operationId: listGroups
+      summary: 用户组列表（Admin）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupListEnvelope" }
+    post:
+      tags: [admin]
+      operationId: createGroup
+      summary: 创建用户组（Admin）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupCreateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupEnvelope" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/groups/{id}:
+    patch:
+      tags: [admin]
+      operationId: updateGroup
+      summary: 更新用户组名称/描述/权限（Admin）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupEnvelope" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags: [admin]
+      operationId: deleteGroup
+      summary: 删除用户组（Admin）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: No Content
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/admin/settings:
     get:
       tags: [admin]
@@ -809,7 +909,7 @@ components:
 
     Bootstrap:
       type: object
-      required: [setup_completed, registration_enabled, site_name, allowed_mimes, max_file_bytes, avif_available]
+      required: [setup_completed, registration_enabled, site_name, allowed_mimes, max_file_bytes, avif_available, sso_enabled, sso_display_name]
       properties:
         setup_completed: { type: boolean }
         registration_enabled: { type: boolean }
@@ -817,6 +917,8 @@ components:
         allowed_mimes: { type: array, items: { type: string } }
         max_file_bytes: { type: integer }
         avif_available: { type: boolean, description: 当前 libvips 是否支持 AVIF 编解码 }
+        sso_enabled: { type: boolean, description: 是否启用 OIDC SSO（环境变量配置） }
+        sso_display_name: { type: string, description: 登录页 SSO 按钮显示名称 }
     BootstrapEnvelope:
       type: object
       properties:
@@ -1153,6 +1255,7 @@ components:
         - $ref: "#/components/schemas/User"
         - type: object
           properties:
+            group_ids: { type: array, items: { type: string } }
             last_login_at: { type: [string, "null"] }
     AdminUserListEnvelope:
       type: object
@@ -1165,6 +1268,46 @@ components:
         role: { type: string, enum: [admin, member] }
         status: { type: string, enum: [active, disabled] }
         quota_bytes: { type: integer, minimum: -1 }
+        group_ids: { type: array, items: { type: string } }
+
+    Group:
+      type: object
+      required: [id, name, description, permissions, member_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string, enum: [images:read, images:write, albums:read, albums:write] }
+        member_count: { type: integer }
+        created_at: { type: string }
+        updated_at: { type: string }
+    GroupEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Group" }
+    GroupListEnvelope:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Group" } }
+    GroupCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        description: { type: string, maxLength: 255 }
+        permissions:
+          type: array
+          items: { type: string, enum: [images:read, images:write, albums:read, albums:write] }
+    GroupUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        description: { type: string, maxLength: 255 }
+        permissions:
+          type: array
+          items: { type: string, enum: [images:read, images:write, albums:read, albums:write] }
 
     Settings:
       type: object

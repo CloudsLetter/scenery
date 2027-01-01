@@ -13,6 +13,7 @@ import (
 	"scenery/server/ent/auditlog"
 	"scenery/server/ent/blob"
 	"scenery/server/ent/blobvariant"
+	"scenery/server/ent/group"
 	"scenery/server/ent/image"
 	"scenery/server/ent/session"
 	"scenery/server/ent/storagepolicy"
@@ -89,6 +90,7 @@ func checkColumn(table, column string) error {
 			auditlog.Table:      auditlog.ValidColumn,
 			blob.Table:          blob.ValidColumn,
 			blobvariant.Table:   blobvariant.ValidColumn,
+			group.Table:         group.ValidColumn,
 			image.Table:         image.ValidColumn,
 			session.Table:       session.ValidColumn,
 			storagepolicy.Table: storagepolicy.ValidColumn,

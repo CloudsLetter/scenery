@@ -106,6 +106,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/sso/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 发起 OIDC SSO 登录（302 跳转到身份提供方） */
+        get: operations["ssoStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OIDC SSO 回调（校验 state/nonce/ID Token，签发会话后 302 到 /gallery） */
+        get: operations["ssoCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -438,6 +472,42 @@ export interface paths {
         patch: operations["updateUser"];
         trace?: never;
     };
+    "/api/v1/admin/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户组列表（Admin） */
+        get: operations["listGroups"];
+        put?: never;
+        /** 创建用户组（Admin） */
+        post: operations["createGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除用户组（Admin） */
+        delete: operations["deleteGroup"];
+        options?: never;
+        head?: never;
+        /** 更新用户组名称/描述/权限（Admin） */
+        patch: operations["updateGroup"];
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -520,6 +590,10 @@ export interface components {
             max_file_bytes: number;
             /** @description 当前 libvips 是否支持 AVIF 编解码 */
             avif_available: boolean;
+            /** @description 是否启用 OIDC SSO（环境变量配置） */
+            sso_enabled: boolean;
+            /** @description 登录页 SSO 按钮显示名称 */
+            sso_display_name: string;
         };
         BootstrapEnvelope: {
             data?: components["schemas"]["Bootstrap"];
@@ -808,6 +882,7 @@ export interface components {
             };
         };
         AdminUser: components["schemas"]["User"] & {
+            group_ids?: string[];
             last_login_at?: string | null;
         };
         AdminUserListEnvelope: {
@@ -820,6 +895,32 @@ export interface components {
             /** @enum {string} */
             status?: "active" | "disabled";
             quota_bytes?: number;
+            group_ids?: string[];
+        };
+        Group: {
+            id: string;
+            name: string;
+            description: string;
+            permissions: ("images:read" | "images:write" | "albums:read" | "albums:write")[];
+            member_count: number;
+            created_at: string;
+            updated_at: string;
+        };
+        GroupEnvelope: {
+            data?: components["schemas"]["Group"];
+        };
+        GroupListEnvelope: {
+            data?: components["schemas"]["Group"][];
+        };
+        GroupCreateRequest: {
+            name: string;
+            description?: string;
+            permissions?: ("images:read" | "images:write" | "albums:read" | "albums:write")[];
+        };
+        GroupUpdateRequest: {
+            name?: string;
+            description?: string;
+            permissions?: ("images:read" | "images:write" | "albums:read" | "albums:write")[];
         };
         Settings: {
             site_name: string;
@@ -1096,6 +1197,51 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    ssoStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳转到 OIDC Authorization Endpoint */
+            302: {
+                headers: {
+                    Location?: string;
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    ssoCallback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 登录成功跳转 /gallery，失败跳转 /login?sso_error=... */
+            302: {
+                headers: {
+                    Location?: string;
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     listTokens: {
@@ -1806,6 +1952,102 @@ export interface operations {
                     "application/json": components["schemas"]["UserEnvelope"];
                 };
             };
+        };
+    };
+    listGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupListEnvelope"];
+                };
+            };
+        };
+    };
+    createGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getSettings: {

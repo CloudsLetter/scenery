@@ -17,6 +17,7 @@ import (
 	"scenery/server/ent"
 	"scenery/server/ent/auditlog"
 	"scenery/server/ent/blob"
+	entgroup "scenery/server/ent/group"
 	"scenery/server/ent/predicate"
 	"scenery/server/ent/storagepolicy"
 	"scenery/server/ent/user"
@@ -50,6 +51,10 @@ func (h *Handlers) Route(r chi.Router) {
 	r.Post("/admin/storage-policies/{id}/test", h.testPolicy)
 	r.Get("/admin/users", h.listUsers)
 	r.Patch("/admin/users/{id}", h.updateUser)
+	r.Get("/admin/groups", h.listGroups)
+	r.Post("/admin/groups", h.createGroup)
+	r.Patch("/admin/groups/{id}", h.updateGroup)
+	r.Delete("/admin/groups/{id}", h.deleteGroup)
 	r.Get("/admin/settings", h.getSettings)
 	r.Patch("/admin/settings", h.updateSettings)
 	r.Get("/admin/audit-logs", h.listAuditLogs)
@@ -524,6 +529,10 @@ func (h *Handlers) testPolicy(w http.ResponseWriter, r *http.Request) {
 // ---- users ---------------------------------------------------------------
 
 func userDTO(u *ent.User) map[string]any {
+	groupIDs := make([]string, 0, len(u.Edges.Groups))
+	for _, g := range u.Edges.Groups {
+		groupIDs = append(groupIDs, g.ID)
+	}
 	return map[string]any{
 		"id":            u.ID,
 		"username":      u.Username,
@@ -532,6 +541,7 @@ func userDTO(u *ent.User) map[string]any {
 		"status":        string(u.Status),
 		"quota_bytes":   u.QuotaBytes,
 		"used_bytes":    u.UsedBytes,
+		"group_ids":     groupIDs,
 		"created_at":    u.CreatedAt.UTC().Format(time.RFC3339),
 		"last_login_at": isoPtr(u.LastLoginAt),
 	}
@@ -573,6 +583,7 @@ func (h *Handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, err := query.
+		WithGroups().
 		Order(ent.Asc(user.FieldCreatedAt), ent.Asc(user.FieldID)).
 		Limit(pageSize + 1).
 		All(r.Context())
@@ -600,9 +611,10 @@ func (h *Handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 type userUpdate struct {
-	Role       *string `json:"role"`
-	Status     *string `json:"status"`
-	QuotaBytes *int64  `json:"quota_bytes"`
+	Role       *string   `json:"role"`
+	Status     *string   `json:"status"`
+	QuotaBytes *int64    `json:"quota_bytes"`
+	GroupIDs   *[]string `json:"group_ids"`
 }
 
 func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
@@ -660,6 +672,33 @@ func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		upd = upd.SetQuotaBytes(*req.QuotaBytes)
 	}
+	if req.GroupIDs != nil {
+		seen := map[string]bool{}
+		ids := make([]string, 0, len(*req.GroupIDs))
+		for _, raw := range *req.GroupIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		if len(ids) > 0 {
+			count, err := h.DB.Group.Query().Where(entgroup.IDIn(ids...)).Count(r.Context())
+			if err != nil {
+				api.WriteError(w, r, err)
+				return
+			}
+			if count != len(ids) {
+				api.WriteError(w, r, api.ErrInvalid("包含不存在的分组。"))
+				return
+			}
+		}
+		upd = upd.ClearGroups()
+		if len(ids) > 0 {
+			upd = upd.AddGroupIDs(ids...)
+		}
+	}
 	if _, err := upd.Save(r.Context()); err != nil {
 		api.WriteError(w, r, err)
 		return
@@ -668,7 +707,11 @@ func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 		ActorID: actor.UserID, ActorAuthType: audit.AuthSession,
 		Action: audit.ActionUserUpdated, TargetType: "user", TargetID: target.ID,
 	})
-	after, _ := h.DB.User.Get(r.Context(), target.ID)
+	after, err := h.DB.User.Query().Where(user.ID(target.ID)).WithGroups().Only(r.Context())
+	if err != nil {
+		api.WriteError(w, r, err)
+		return
+	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"data": userDTO(after)})
 }
 

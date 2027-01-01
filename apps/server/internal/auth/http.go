@@ -24,6 +24,8 @@ type Handlers struct {
 	Log            *slog.Logger
 	TrustProxy     bool
 	TrustProxyHops int
+	PublicURL      string
+	OIDC           *OIDCProvider
 
 	loginFailures loginFailureTracker
 }

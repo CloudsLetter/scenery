@@ -19,6 +19,8 @@ const (
 	ActionLoginFailed     = "auth.login_failed"
 	ActionLogout          = "auth.logout"
 	ActionRegister        = "auth.register"
+	ActionSSOLogin        = "auth.sso_login"
+	ActionSSORegister     = "auth.sso_register"
 	ActionTokenCreated    = "token.created"
 	ActionTokenRevoked    = "token.revoked"
 	ActionImageUpload     = "image.upload"
@@ -38,6 +40,9 @@ const (
 	ActionPolicyCreated   = "policy.created"
 	ActionPolicyDeleted   = "policy.deleted"
 	ActionUserUpdated     = "user.updated"
+	ActionGroupCreated    = "group.created"
+	ActionGroupUpdated    = "group.updated"
+	ActionGroupDeleted    = "group.deleted"
 	ActionSettingsUpdated = "settings.updated"
 	ActionSetupBlocked    = "system.setup_blocked"
 )

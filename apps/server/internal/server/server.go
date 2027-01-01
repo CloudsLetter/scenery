@@ -51,6 +51,8 @@ func New(d Deps) http.Handler {
 		Log:            d.Log,
 		TrustProxy:     d.Cfg.TrustProxy,
 		TrustProxyHops: d.Cfg.TrustProxyHops,
+		PublicURL:      d.Cfg.PublicURL,
+		OIDC:           auth.NewOIDCProvider(d.Cfg.OIDC, d.Cfg.SecretKey),
 	}
 	systemHandlers := &system.Handlers{
 		DB:             d.DB,
@@ -59,6 +61,8 @@ func New(d Deps) http.Handler {
 		Engine:         d.Engine,
 		TrustProxy:     d.Cfg.TrustProxy,
 		TrustProxyHops: d.Cfg.TrustProxyHops,
+		SSOEnabled:     d.Cfg.OIDC.Enabled,
+		SSODisplayName: d.Cfg.OIDC.DisplayName,
 	}
 
 	imageService := &image.Service{
@@ -156,6 +160,8 @@ func New(d Deps) http.Handler {
 		systemHandlers.SetupLimiter = setupLimiter
 		systemHandlers.Route(r)
 		r.With(loginLimiter.Middleware(ip)).Post("/auth/login", authHandlers.Login())
+		r.With(loginLimiter.Middleware(ip)).Get("/auth/sso/start", authHandlers.SSOStart())
+		r.Get("/auth/sso/callback", authHandlers.SSOCallback())
 		r.With(registerLimiter.Middleware(ip)).Post("/auth/register", authHandlers.Register())
 		r.Post("/auth/logout", authHandlers.Logout())
 		r.Get("/auth/me", authHandlers.Me())

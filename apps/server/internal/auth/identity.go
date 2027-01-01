@@ -34,20 +34,38 @@ type Identity struct {
 	Role             string // admin | member
 	Status           string
 	Scopes           []string // token scopes; nil for sessions
+	Permissions      []string // effective session permissions (groups / role)
 	SessionTokenHash string
 	CSRFSecret       string
 	QuotaBytes       int64
 	UsedBytes        int64
 }
 
-// HasScope: sessions act with the user's full authority; tokens need the
-// explicit scope. The admin scope additionally requires the admin role.
+// HasScope: sessions act with the user's effective permissions (admins
+// always pass); tokens need the explicit scope. The admin scope additionally
+// requires the admin role.
 func (id *Identity) HasScope(scope string) bool {
 	if id == nil {
 		return false
 	}
 	if id.AuthType == AuthTypeSession {
-		return true
+		if id.Role == "admin" {
+			return true
+		}
+		if scope == ScopeAdmin {
+			return false
+		}
+		// Legacy/manual identities with no permission set keep full workspace
+		// authority; session identities always carry a non-nil set.
+		if id.Permissions == nil {
+			return true
+		}
+		for _, p := range id.Permissions {
+			if p == scope {
+				return true
+			}
+		}
+		return false
 	}
 	for _, s := range id.Scopes {
 		if s == scope {

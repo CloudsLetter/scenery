@@ -9,6 +9,7 @@ import (
 	"scenery/server/ent/album"
 	"scenery/server/ent/apitoken"
 	"scenery/server/ent/auditlog"
+	"scenery/server/ent/group"
 	"scenery/server/ent/image"
 	"scenery/server/ent/predicate"
 	"scenery/server/ent/session"
@@ -138,6 +139,46 @@ func (uu *UserUpdate) ClearLastLoginAt() *UserUpdate {
 	return uu
 }
 
+// SetSSOIssuer sets the "sso_issuer" field.
+func (uu *UserUpdate) SetSSOIssuer(s string) *UserUpdate {
+	uu.mutation.SetSSOIssuer(s)
+	return uu
+}
+
+// SetNillableSSOIssuer sets the "sso_issuer" field if the given value is not nil.
+func (uu *UserUpdate) SetNillableSSOIssuer(s *string) *UserUpdate {
+	if s != nil {
+		uu.SetSSOIssuer(*s)
+	}
+	return uu
+}
+
+// ClearSSOIssuer clears the value of the "sso_issuer" field.
+func (uu *UserUpdate) ClearSSOIssuer() *UserUpdate {
+	uu.mutation.ClearSSOIssuer()
+	return uu
+}
+
+// SetSSOSubject sets the "sso_subject" field.
+func (uu *UserUpdate) SetSSOSubject(s string) *UserUpdate {
+	uu.mutation.SetSSOSubject(s)
+	return uu
+}
+
+// SetNillableSSOSubject sets the "sso_subject" field if the given value is not nil.
+func (uu *UserUpdate) SetNillableSSOSubject(s *string) *UserUpdate {
+	if s != nil {
+		uu.SetSSOSubject(*s)
+	}
+	return uu
+}
+
+// ClearSSOSubject clears the value of the "sso_subject" field.
+func (uu *UserUpdate) ClearSSOSubject() *UserUpdate {
+	uu.mutation.ClearSSOSubject()
+	return uu
+}
+
 // SetDefaultPolicyID sets the "default_policy_id" field.
 func (uu *UserUpdate) SetDefaultPolicyID(s string) *UserUpdate {
 	uu.mutation.SetDefaultPolicyID(s)
@@ -231,6 +272,21 @@ func (uu *UserUpdate) AddAuditLogs(a ...*AuditLog) *UserUpdate {
 		ids[i] = a[i].ID
 	}
 	return uu.AddAuditLogIDs(ids...)
+}
+
+// AddGroupIDs adds the "groups" edge to the Group entity by IDs.
+func (uu *UserUpdate) AddGroupIDs(ids ...string) *UserUpdate {
+	uu.mutation.AddGroupIDs(ids...)
+	return uu
+}
+
+// AddGroups adds the "groups" edges to the Group entity.
+func (uu *UserUpdate) AddGroups(g ...*Group) *UserUpdate {
+	ids := make([]string, len(g))
+	for i := range g {
+		ids[i] = g[i].ID
+	}
+	return uu.AddGroupIDs(ids...)
 }
 
 // SetDefaultPolicy sets the "default_policy" edge to the StoragePolicy entity.
@@ -348,6 +404,27 @@ func (uu *UserUpdate) RemoveAuditLogs(a ...*AuditLog) *UserUpdate {
 	return uu.RemoveAuditLogIDs(ids...)
 }
 
+// ClearGroups clears all "groups" edges to the Group entity.
+func (uu *UserUpdate) ClearGroups() *UserUpdate {
+	uu.mutation.ClearGroups()
+	return uu
+}
+
+// RemoveGroupIDs removes the "groups" edge to Group entities by IDs.
+func (uu *UserUpdate) RemoveGroupIDs(ids ...string) *UserUpdate {
+	uu.mutation.RemoveGroupIDs(ids...)
+	return uu
+}
+
+// RemoveGroups removes "groups" edges to Group entities.
+func (uu *UserUpdate) RemoveGroups(g ...*Group) *UserUpdate {
+	ids := make([]string, len(g))
+	for i := range g {
+		ids[i] = g[i].ID
+	}
+	return uu.RemoveGroupIDs(ids...)
+}
+
 // ClearDefaultPolicy clears the "default_policy" edge to the StoragePolicy entity.
 func (uu *UserUpdate) ClearDefaultPolicy() *UserUpdate {
 	uu.mutation.ClearDefaultPolicy()
@@ -403,6 +480,16 @@ func (uu *UserUpdate) check() error {
 			return &ValidationError{Name: "used_bytes", err: fmt.Errorf(`ent: validator failed for field "User.used_bytes": %w`, err)}
 		}
 	}
+	if v, ok := uu.mutation.SSOIssuer(); ok {
+		if err := user.SSOIssuerValidator(v); err != nil {
+			return &ValidationError{Name: "sso_issuer", err: fmt.Errorf(`ent: validator failed for field "User.sso_issuer": %w`, err)}
+		}
+	}
+	if v, ok := uu.mutation.SSOSubject(); ok {
+		if err := user.SSOSubjectValidator(v); err != nil {
+			return &ValidationError{Name: "sso_subject", err: fmt.Errorf(`ent: validator failed for field "User.sso_subject": %w`, err)}
+		}
+	}
 	if v, ok := uu.mutation.DefaultPolicyID(); ok {
 		if err := user.DefaultPolicyIDValidator(v); err != nil {
 			return &ValidationError{Name: "default_policy_id", err: fmt.Errorf(`ent: validator failed for field "User.default_policy_id": %w`, err)}
@@ -449,6 +536,18 @@ func (uu *UserUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if uu.mutation.LastLoginAtCleared() {
 		_spec.ClearField(user.FieldLastLoginAt, field.TypeTime)
+	}
+	if value, ok := uu.mutation.SSOIssuer(); ok {
+		_spec.SetField(user.FieldSSOIssuer, field.TypeString, value)
+	}
+	if uu.mutation.SSOIssuerCleared() {
+		_spec.ClearField(user.FieldSSOIssuer, field.TypeString)
+	}
+	if value, ok := uu.mutation.SSOSubject(); ok {
+		_spec.SetField(user.FieldSSOSubject, field.TypeString, value)
+	}
+	if uu.mutation.SSOSubjectCleared() {
+		_spec.ClearField(user.FieldSSOSubject, field.TypeString)
 	}
 	if uu.mutation.SessionsCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -675,6 +774,51 @@ func (uu *UserUpdate) sqlSave(ctx context.Context) (n int, err error) {
 		}
 		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
+	if uu.mutation.GroupsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := uu.mutation.RemovedGroupsIDs(); len(nodes) > 0 && !uu.mutation.GroupsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := uu.mutation.GroupsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
 	if uu.mutation.DefaultPolicyCleared() {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.M2O,
@@ -828,6 +972,46 @@ func (uuo *UserUpdateOne) ClearLastLoginAt() *UserUpdateOne {
 	return uuo
 }
 
+// SetSSOIssuer sets the "sso_issuer" field.
+func (uuo *UserUpdateOne) SetSSOIssuer(s string) *UserUpdateOne {
+	uuo.mutation.SetSSOIssuer(s)
+	return uuo
+}
+
+// SetNillableSSOIssuer sets the "sso_issuer" field if the given value is not nil.
+func (uuo *UserUpdateOne) SetNillableSSOIssuer(s *string) *UserUpdateOne {
+	if s != nil {
+		uuo.SetSSOIssuer(*s)
+	}
+	return uuo
+}
+
+// ClearSSOIssuer clears the value of the "sso_issuer" field.
+func (uuo *UserUpdateOne) ClearSSOIssuer() *UserUpdateOne {
+	uuo.mutation.ClearSSOIssuer()
+	return uuo
+}
+
+// SetSSOSubject sets the "sso_subject" field.
+func (uuo *UserUpdateOne) SetSSOSubject(s string) *UserUpdateOne {
+	uuo.mutation.SetSSOSubject(s)
+	return uuo
+}
+
+// SetNillableSSOSubject sets the "sso_subject" field if the given value is not nil.
+func (uuo *UserUpdateOne) SetNillableSSOSubject(s *string) *UserUpdateOne {
+	if s != nil {
+		uuo.SetSSOSubject(*s)
+	}
+	return uuo
+}
+
+// ClearSSOSubject clears the value of the "sso_subject" field.
+func (uuo *UserUpdateOne) ClearSSOSubject() *UserUpdateOne {
+	uuo.mutation.ClearSSOSubject()
+	return uuo
+}
+
 // SetDefaultPolicyID sets the "default_policy_id" field.
 func (uuo *UserUpdateOne) SetDefaultPolicyID(s string) *UserUpdateOne {
 	uuo.mutation.SetDefaultPolicyID(s)
@@ -921,6 +1105,21 @@ func (uuo *UserUpdateOne) AddAuditLogs(a ...*AuditLog) *UserUpdateOne {
 		ids[i] = a[i].ID
 	}
 	return uuo.AddAuditLogIDs(ids...)
+}
+
+// AddGroupIDs adds the "groups" edge to the Group entity by IDs.
+func (uuo *UserUpdateOne) AddGroupIDs(ids ...string) *UserUpdateOne {
+	uuo.mutation.AddGroupIDs(ids...)
+	return uuo
+}
+
+// AddGroups adds the "groups" edges to the Group entity.
+func (uuo *UserUpdateOne) AddGroups(g ...*Group) *UserUpdateOne {
+	ids := make([]string, len(g))
+	for i := range g {
+		ids[i] = g[i].ID
+	}
+	return uuo.AddGroupIDs(ids...)
 }
 
 // SetDefaultPolicy sets the "default_policy" edge to the StoragePolicy entity.
@@ -1038,6 +1237,27 @@ func (uuo *UserUpdateOne) RemoveAuditLogs(a ...*AuditLog) *UserUpdateOne {
 	return uuo.RemoveAuditLogIDs(ids...)
 }
 
+// ClearGroups clears all "groups" edges to the Group entity.
+func (uuo *UserUpdateOne) ClearGroups() *UserUpdateOne {
+	uuo.mutation.ClearGroups()
+	return uuo
+}
+
+// RemoveGroupIDs removes the "groups" edge to Group entities by IDs.
+func (uuo *UserUpdateOne) RemoveGroupIDs(ids ...string) *UserUpdateOne {
+	uuo.mutation.RemoveGroupIDs(ids...)
+	return uuo
+}
+
+// RemoveGroups removes "groups" edges to Group entities.
+func (uuo *UserUpdateOne) RemoveGroups(g ...*Group) *UserUpdateOne {
+	ids := make([]string, len(g))
+	for i := range g {
+		ids[i] = g[i].ID
+	}
+	return uuo.RemoveGroupIDs(ids...)
+}
+
 // ClearDefaultPolicy clears the "default_policy" edge to the StoragePolicy entity.
 func (uuo *UserUpdateOne) ClearDefaultPolicy() *UserUpdateOne {
 	uuo.mutation.ClearDefaultPolicy()
@@ -1106,6 +1326,16 @@ func (uuo *UserUpdateOne) check() error {
 			return &ValidationError{Name: "used_bytes", err: fmt.Errorf(`ent: validator failed for field "User.used_bytes": %w`, err)}
 		}
 	}
+	if v, ok := uuo.mutation.SSOIssuer(); ok {
+		if err := user.SSOIssuerValidator(v); err != nil {
+			return &ValidationError{Name: "sso_issuer", err: fmt.Errorf(`ent: validator failed for field "User.sso_issuer": %w`, err)}
+		}
+	}
+	if v, ok := uuo.mutation.SSOSubject(); ok {
+		if err := user.SSOSubjectValidator(v); err != nil {
+			return &ValidationError{Name: "sso_subject", err: fmt.Errorf(`ent: validator failed for field "User.sso_subject": %w`, err)}
+		}
+	}
 	if v, ok := uuo.mutation.DefaultPolicyID(); ok {
 		if err := user.DefaultPolicyIDValidator(v); err != nil {
 			return &ValidationError{Name: "default_policy_id", err: fmt.Errorf(`ent: validator failed for field "User.default_policy_id": %w`, err)}
@@ -1169,6 +1399,18 @@ func (uuo *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) 
 	}
 	if uuo.mutation.LastLoginAtCleared() {
 		_spec.ClearField(user.FieldLastLoginAt, field.TypeTime)
+	}
+	if value, ok := uuo.mutation.SSOIssuer(); ok {
+		_spec.SetField(user.FieldSSOIssuer, field.TypeString, value)
+	}
+	if uuo.mutation.SSOIssuerCleared() {
+		_spec.ClearField(user.FieldSSOIssuer, field.TypeString)
+	}
+	if value, ok := uuo.mutation.SSOSubject(); ok {
+		_spec.SetField(user.FieldSSOSubject, field.TypeString, value)
+	}
+	if uuo.mutation.SSOSubjectCleared() {
+		_spec.ClearField(user.FieldSSOSubject, field.TypeString)
 	}
 	if uuo.mutation.SessionsCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1388,6 +1630,51 @@ func (uuo *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) 
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(auditlog.FieldID, field.TypeString),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if uuo.mutation.GroupsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := uuo.mutation.RemovedGroupsIDs(); len(nodes) > 0 && !uuo.mutation.GroupsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := uuo.mutation.GroupsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2M,
+			Inverse: false,
+			Table:   user.GroupsTable,
+			Columns: user.GroupsPrimaryKey,
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(group.FieldID, field.TypeString),
 			},
 		}
 		for _, k := range nodes {

@@ -24,6 +24,9 @@ type Blob func(*sql.Selector)
 // BlobVariant is the predicate function for blobvariant builders.
 type BlobVariant func(*sql.Selector)
 
+// Group is the predicate function for group builders.
+type Group func(*sql.Selector)
+
 // Image is the predicate function for image builders.
 type Image func(*sql.Selector)
 
