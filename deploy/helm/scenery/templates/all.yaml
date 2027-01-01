@@ -1,3 +1,9 @@
+{{- if and .Values.autoscaling.enabled (not .Values.postgresql.enabled) }}
+{{- fail "autoscaling.enabled requires postgresql.enabled=true (SQLite cannot run multiple replicas)" }}
+{{- end }}
+{{- if and (gt (int .Values.replicaCount) 1) (not .Values.postgresql.enabled) }}
+{{- fail "replicaCount > 1 requires postgresql.enabled=true (SQLite must stay single-replica)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,10 +40,6 @@ spec:
               value: /data
             - name: SCENERY_PUBLIC_URL
               value: {{ .Values.publicUrl | quote }}
-            {{- if .Values.s3.enabled }}
-            - name: SCENERY_S3_ENDPOINT
-              value: {{ .Values.s3.endpoint | quote }}
-            {{- end }}
             {{- if .Values.postgresql.enabled }}
             - name: SCENERY_DB_DRIVER
               value: postgres
@@ -63,7 +65,7 @@ spec:
               mountPath: /data
       volumes:
         - name: data
-          {{- if .Values.persistence.enabled }}
+          {{- if and .Values.persistence.enabled (not .Values.postgresql.enabled) }}
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-data
           {{- else }}
@@ -81,7 +83,7 @@ spec:
     - name: api
       port: {{ .Values.service.apiPort }}
       targetPort: api
-{{- if .Values.persistence.enabled }}
+{{- if and .Values.persistence.enabled (not .Values.postgresql.enabled) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

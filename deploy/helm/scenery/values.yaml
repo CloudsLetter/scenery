@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/scenery/scenery
+  repository: ghcr.io/cloudsletter/scenery
   tag: latest
   pullPolicy: IfNotPresent
 
@@ -20,7 +20,9 @@ secret:
   existingSecret: ""
 
 # SQLite mode requires Recreate + a single replica owning the data volume.
-# PostgreSQL + S3 mode can roll with RollingUpdate and scale out via HPA.
+# PostgreSQL mode can roll with RollingUpdate; multi-replica/HPA also require
+# PostgreSQL (the chart fails rendering otherwise) and use an emptyDir for
+# /data so no RWO volume is shared across nodes (images should use S3).
 strategy: Recreate
 autoscaling:
   enabled: false
@@ -39,9 +41,6 @@ resources:
 postgresql:
   enabled: false
   url: ""
-s3:
-  enabled: false
-  endpoint: ""
 
 ingress:
   enabled: false

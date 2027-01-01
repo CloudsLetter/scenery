@@ -39,6 +39,10 @@ ok(/EXPOSE\s+8080/.test(dockerfile), "Dockerfile exposes the single API port");
 ok(!/EXPOSE[^\n]*3000/.test(dockerfile), "Dockerfile exposes no legacy web port");
 ok(/libvips-dev/.test(dockerfile), "builder installs libvips-dev");
 ok(/libvips42/.test(dockerfile), "runtime installs libvips42");
+const ciYml = read(".github/workflows/ci.yml");
+const pnpmVersion = (ciYml.match(/corepack prepare pnpm@([^ ]+) --activate/) || [])[1];
+ok(Boolean(pnpmVersion), `CI pins pnpm version (${pnpmVersion})`);
+ok(Boolean(pnpmVersion) && dockerfile.includes(`corepack prepare pnpm@${pnpmVersion} --activate`), "Dockerfile pins the same pnpm version as CI");
 // The frontend is a static export embedded in the Go binary: shipping Node or
 // .next/standalone would be dead weight — and the missing Node binary was the
 // original CrashLoopBackOff cause.
@@ -125,6 +129,18 @@ for (const ref of new Set(refs)) {
 ok(/kind:\s*Deployment/.test(tpl) && /kind:\s*Service/.test(tpl), "helm templates Deployment + Service");
 ok(/readinessProbe/.test(tpl) && /livenessProbe/.test(tpl), "helm templates probes");
 ok(/secretKeyRef/.test(tpl), "helm templates inject secret via secretKeyRef");
+const releaseYml = read(".github/workflows/release.yml");
+const k8sImage = c?.image;
+const helmImage = `${values.image.repository}:${values.image.tag}`;
+ok(Boolean(k8sImage) && Boolean(helmImage), "k8s and helm image coordinates set");
+ok(k8sImage === helmImage, `k8s and helm images match (${k8sImage})`);
+ok(releaseYml.includes(values.image.repository), "release workflow pushes the same repository as manifests");
+ok(/scenery:latest/.test(releaseYml), "release workflow publishes latest tag");
+ok(/platforms:\s*linux\/amd64,linux\/arm64/.test(releaseYml), "release workflow builds amd64+arm64");
+ok(!/SCENERY_S3_ENDPOINT/.test(tpl), "helm no longer injects unused SCENERY_S3_ENDPOINT");
+ok(/fail "autoscaling\.enabled requires postgresql\.enabled=true/.test(tpl), "helm rejects HPA without PostgreSQL");
+ok(/fail "replicaCount > 1 requires postgresql\.enabled=true/.test(tpl), "helm rejects multi-replica SQLite");
+ok(/and \.Values\.persistence\.enabled \(not \.Values\.postgresql\.enabled\)/.test(tpl), "helm avoids RWO PVC in PostgreSQL mode");
 ok(!/password\s*:/i.test(read("deploy/helm/scenery/values.yaml")), "helm values contain no plaintext password");
 
 // --- Docs & scripts ---------------------------------------------------------

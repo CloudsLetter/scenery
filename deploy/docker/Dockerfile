@@ -7,7 +7,7 @@
 
 FROM node:24-bookworm-slim AS web
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@12.31.0 --activate
 WORKDIR /src
 COPY pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/api-contract/package.json packages/api-contract/

@@ -47,7 +47,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: scenery
-          image: ghcr.io/scenery/scenery:latest
+          image: ghcr.io/cloudsletter/scenery:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: api
