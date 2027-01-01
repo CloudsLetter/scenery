@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -103,7 +104,7 @@ function CreateTokenDialog({
             <DialogHeader>
               <DialogTitle>{t("tokens.createTitle")}</DialogTitle>
             </DialogHeader>
-            <div className="flex flex-col gap-3 px-5">
+            <DialogBody className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="token-name" className="text-sm font-medium text-fg">
                   {t("tokens.nameLabel")}
@@ -175,7 +176,7 @@ function CreateTokenDialog({
                   />
                 </div>
               </div>
-            </div>
+            </DialogBody>
             <DialogFooter>
               <Button variant="secondary" onClick={() => onOpenChange(false)}>
                 {t("common.cancel")}
@@ -200,7 +201,7 @@ function CreateTokenDialog({
               <DialogTitle>{t("tokens.createdTitle")}</DialogTitle>
               <DialogDescription>{t("tokens.plainHint")}</DialogDescription>
             </DialogHeader>
-            <div className="px-5">
+            <DialogBody>
               <div className="flex items-stretch gap-1.5">
                 <code
                   className={cn(
@@ -224,7 +225,7 @@ function CreateTokenDialog({
                   {copied ? t("common.copied") : t("common.copy")}
                 </Button>
               </div>
-            </div>
+            </DialogBody>
             <DialogFooter>
               <Button variant="primary" onClick={() => onOpenChange(false)}>
                 {t("common.close")}

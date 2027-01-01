@@ -1,4 +1,3 @@
-
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { forwardRef } from "react";
@@ -21,9 +20,9 @@ export const DialogContent = forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "dialog-panel w-[calc(100vw-2rem)] max-w-lg",
+        "dialog-panel flex w-[calc(100vw-2rem)] max-w-lg flex-col",
+        "max-h-[85vh] overflow-hidden",
         "rounded-lg border border-border bg-surface shadow-overlay",
-        "max-h-[85vh] overflow-y-auto scroll-slim",
         className,
       )}
       {...props}
@@ -43,14 +42,29 @@ export const DialogContent = forwardRef<
 DialogContent.displayName = "DialogContent";
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col gap-1 px-5 pb-3 pt-5", className)} {...props} />;
+  return (
+    <div
+      className={cn("flex shrink-0 flex-col gap-1 px-5 pb-3 pr-10 pt-5", className)}
+      {...props}
+    />
+  );
+}
+
+/** 弹窗可滚动主体：保证长表单在 85vh 内滚动，footer 始终可见。 */
+export function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn("min-h-0 flex-1 overflow-y-auto scroll-slim px-5 pb-5", className)}
+      {...props}
+    />
+  );
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-5 pb-5 sm:flex-row sm:justify-end",
+        "flex shrink-0 flex-col-reverse gap-2 border-t border-border bg-surface px-5 py-4 sm:flex-row sm:justify-end",
         className,
       )}
       {...props}

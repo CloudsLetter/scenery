@@ -3,8 +3,10 @@ import { Loader2, Search } from "lucide-react";
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ByteSizeField } from "@/components/ui/byte-size-field";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -24,12 +26,20 @@ import { TableSkeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toastError, toastSuccess } from "@/components/ui/toast";
 import * as api from "@/lib/api/client";
+import {
+  byteSizeToBytes,
+  bytesToByteSize,
+  type ByteSizeValue,
+} from "@/lib/byte-size";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { t } from "@/lib/i18n/messages";
 import { queryClient } from "@/lib/query-client";
 import type { schemas } from "@/lib/api/client";
 
 type AdminUser = schemas["AdminUser"] & { last_login_at?: string | null };
+
+/** 配额上限（1 PiB），避免超出安全整数或明显异常的值。 */
+const MAX_QUOTA_BYTES = 1024 ** 5;
 
 function invalidateUsers() {
   void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
@@ -43,11 +53,31 @@ function QuotaDialog({
   user: AdminUser;
   onClose: () => void;
 }) {
-  const [value, setValue] = useState(String(user.quota_bytes));
+  const [unlimited, setUnlimited] = useState(user.quota_bytes < 0);
+  const [size, setSize] = useState<ByteSizeValue>(() =>
+    user.quota_bytes < 0
+      ? { amount: "", unit: "GB" }
+      : bytesToByteSize(user.quota_bytes),
+  );
+
+  const parsedBytes = unlimited ? -1 : byteSizeToBytes(size);
+  const error = unlimited
+    ? undefined
+    : parsedBytes == null
+      ? t("admin.byteSizeInvalid")
+      : parsedBytes > MAX_QUOTA_BYTES
+        ? t("admin.usersQuotaTooLarge")
+        : undefined;
+  const quotaBytes = unlimited ? -1 : byteSizeToBytes(size);
+  const previewTotal = unlimited
+    ? t("common.unlimited")
+    : parsedBytes != null
+      ? formatBytes(parsedBytes)
+      : "—";
 
   const save = useMutation({
     mutationFn: () =>
-      api.updateUser(user.id, { quota_bytes: Number(value.trim()) }),
+      api.updateUser(user.id, { quota_bytes: quotaBytes ?? user.quota_bytes }),
     onSuccess: () => {
       invalidateUsers();
       toastSuccess(t("admin.usersSaved"));
@@ -64,37 +94,41 @@ function QuotaDialog({
             {t("admin.usersQuotaEdit")} · {user.username}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-1.5 px-5">
-          <label htmlFor="quota-input" className="text-sm font-medium text-fg">
-            {t("admin.usersQuotaLabel")}
-          </label>
-          <Input
-            id="quota-input"
-            type="number"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={t("admin.usersQuotaPlaceholder")}
-            autoFocus
-          />
+        <DialogBody className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="quota-input" className="text-sm font-medium text-fg">
+              {t("admin.usersQuotaLabel")}
+            </label>
+            <ByteSizeField
+              id="quota-input"
+              value={size}
+              onChange={setSize}
+              unitLabel={t("admin.byteSizeUnit")}
+              placeholder={t("admin.usersQuotaPlaceholder")}
+              disabled={unlimited}
+              invalid={Boolean(error)}
+              error={error}
+              autoFocus={!unlimited}
+            />
+          </div>
           <p className="text-xs text-fg-secondary">
-            {user.quota_bytes < 0
-              ? `${t("common.unlimited")} · ${t("settings.quotaUsed", {
-                  used: formatBytes(user.used_bytes),
-                  total: "∞",
-                })}`
-              : t("settings.quotaUsed", {
-                  used: formatBytes(user.used_bytes),
-                  total: formatBytes(user.quota_bytes),
-                })}
+            {t("settings.quotaUsed", {
+              used: formatBytes(user.used_bytes),
+              total: previewTotal,
+            })}
           </p>
-        </div>
+          <label className="flex items-center justify-between gap-2 rounded-sm border border-border px-2.5 py-2 text-sm text-fg">
+            {t("admin.usersQuotaUnlimited")}
+            <Switch checked={unlimited} onCheckedChange={setUnlimited} />
+          </label>
+        </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
           <Button
             variant="primary"
-            disabled={save.isPending || !value.trim()}
+            disabled={save.isPending || !quotaBytes || Boolean(error)}
             onClick={() => save.mutate()}
           >
             {save.isPending && (
@@ -217,7 +251,7 @@ export default function AdminUsersPage() {
                         })
                       }
                     >
-                      <SelectTrigger className="h-7 w-24">
+                      <SelectTrigger className="h-7 w-28">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -65,7 +66,7 @@ function CreateAlbumDialog() {
         <DialogHeader>
           <DialogTitle>{t("albums.createTitle")}</DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-3 px-5">
+        <DialogBody className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="album-name" className="text-sm font-medium text-fg">
               {t("albums.createName")}
@@ -111,7 +112,7 @@ function CreateAlbumDialog() {
               </SelectContent>
             </Select>
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => setOpen(false)}>
             {t("common.cancel")}

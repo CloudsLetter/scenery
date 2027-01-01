@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { Lightbox } from "@/components/lightbox/lightbox";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -199,7 +199,7 @@ function GalleryView() {
         </div>
 
         <Select value={format} onValueChange={setFormat}>
-          <SelectTrigger className="w-28">
+          <SelectTrigger className="w-auto min-w-32 max-w-full">
             <SelectValue placeholder={t("gallery.filterFormat")} />
           </SelectTrigger>
           <SelectContent>
@@ -215,7 +215,7 @@ function GalleryView() {
         </Select>
 
         <Select value={visibility} onValueChange={setVisibility}>
-          <SelectTrigger className="w-28">
+          <SelectTrigger className="w-auto min-w-36 max-w-full">
             <SelectValue placeholder={t("gallery.filterVisibility")} />
           </SelectTrigger>
           <SelectContent>
@@ -228,7 +228,7 @@ function GalleryView() {
         </Select>
 
         <Select value={albumId} onValueChange={setAlbumId}>
-          <SelectTrigger className="w-36">
+          <SelectTrigger className="w-auto min-w-36 max-w-full">
             <SelectValue placeholder={t("gallery.filterAlbum")} />
           </SelectTrigger>
           <SelectContent>
@@ -245,7 +245,7 @@ function GalleryView() {
         </Select>
 
         <Select value={sort} onValueChange={(v) => setSort(v as SortOption)}>
-          <SelectTrigger className="w-32">
+          <SelectTrigger className="w-auto min-w-32 max-w-full">
             <SelectValue placeholder={t("gallery.filterSort")} />
           </SelectTrigger>
           <SelectContent>
@@ -350,7 +350,7 @@ function GalleryView() {
           <DialogHeader>
             <DialogTitle>{t("gallery.renameTitle")}</DialogTitle>
           </DialogHeader>
-          <div className="px-5">
+          <DialogBody>
             <label
               htmlFor="rename-input"
               className="text-sm font-medium text-fg"
@@ -365,7 +365,7 @@ function GalleryView() {
               maxLength={255}
               autoFocus
             />
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setRenameTarget(null)}>
               {t("common.cancel")}

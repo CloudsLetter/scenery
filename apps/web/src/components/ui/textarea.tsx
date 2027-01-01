@@ -23,7 +23,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
       aria-invalid={invalid || undefined}
       className={cn(
         fieldClass,
-        "min-h-20 resize-y py-2 leading-relaxed",
+        "min-h-20 resize-none py-2 leading-relaxed",
         invalid && "border-danger focus:border-danger focus:outline-danger/30",
         className,
       )}

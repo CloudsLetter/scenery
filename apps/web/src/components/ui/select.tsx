@@ -1,4 +1,3 @@
-
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import { forwardRef } from "react";
@@ -47,13 +46,14 @@ export const SelectContent = forwardRef<
       ref={ref}
       position={position}
       sideOffset={4}
+      collisionPadding={8}
       className={cn(
-        "pop-panel z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-surface shadow-overlay",
+        "pop-panel pointer-events-auto z-[100] min-w-[var(--radix-select-trigger-width)] max-w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border bg-surface shadow-overlay",
         className,
       )}
       {...props}
     >
-      <SelectPrimitive.Viewport className="p-1">
+      <SelectPrimitive.Viewport className="scroll-slim max-h-[min(20rem,var(--radix-select-content-available-height))] overflow-y-auto p-1">
         {children}
       </SelectPrimitive.Viewport>
     </SelectPrimitive.Content>
@@ -68,7 +68,7 @@ export const SelectItem = forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-7 text-base text-fg outline-none",
+      "relative flex cursor-default select-none items-center gap-2 whitespace-nowrap rounded-sm py-1.5 pl-2 pr-7 text-base text-fg outline-none",
       "data-[highlighted]:bg-surface-subtle",
       "data-[state=checked]:font-medium",
       className,

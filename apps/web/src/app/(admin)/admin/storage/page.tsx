@@ -3,9 +3,11 @@ import { HardDrive, Loader2, Plus, Zap } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ByteSizeField } from "@/components/ui/byte-size-field";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -18,12 +20,20 @@ import { Switch } from "@/components/ui/switch";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { toastError, toastSuccess } from "@/components/ui/toast";
 import * as api from "@/lib/api/client";
+import {
+  byteSizeToBytes,
+  bytesToByteSize,
+  type ByteSizeValue,
+} from "@/lib/byte-size";
 import { t } from "@/lib/i18n/messages";
 import { queryClient } from "@/lib/query-client";
 import type { schemas } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 type Policy = schemas["StoragePolicy"];
+
+/** 与后端 / OpenAPI 保持一致：单文件上限最大 100 MiB。 */
+const MAX_POLICY_FILE_BYTES = 100 * 1024 * 1024;
 
 function invalidatePolicies() {
   void queryClient.invalidateQueries({ queryKey: ["admin-policies"] });
@@ -34,7 +44,7 @@ interface PolicyFormState {
   driver_type: "local" | "s3";
   is_default: boolean;
   custom_domain: string;
-  max_file_bytes: string;
+  max_file_bytes: ByteSizeValue;
   allowed_mimes: string;
   local_root: string;
   s3_endpoint: string;
@@ -51,7 +61,7 @@ const emptyForm: PolicyFormState = {
   driver_type: "local",
   is_default: false,
   custom_domain: "",
-  max_file_bytes: "",
+  max_file_bytes: { amount: "", unit: "MB" },
   allowed_mimes: "image/jpeg, image/png, image/webp, image/gif",
   local_root: "uploads",
   s3_endpoint: "",
@@ -65,14 +75,14 @@ const emptyForm: PolicyFormState = {
 
 function buildUpsert(
   form: PolicyFormState,
+  maxFileBytes?: number,
 ): schemas["PolicyUpsertRequest"] {
-  const maxFile = Number(form.max_file_bytes.trim());
   const base: schemas["PolicyUpsertRequest"] = {
     name: form.name.trim(),
     driver_type: form.driver_type,
     is_default: form.is_default,
     custom_domain: form.custom_domain.trim() || null,
-    max_file_bytes: Number.isFinite(maxFile) && maxFile > 0 ? maxFile : undefined,
+    max_file_bytes: maxFileBytes,
     allowed_mimes: form.allowed_mimes
       .split(/[\s,]+/)
       .map((s) => s.trim())
@@ -120,7 +130,9 @@ function PolicyDialog({
           is_default: initial.is_default,
           custom_domain: initial.custom_domain ?? "",
           max_file_bytes:
-            initial.max_file_bytes > 0 ? String(initial.max_file_bytes) : "",
+            initial.max_file_bytes > 0
+              ? bytesToByteSize(initial.max_file_bytes)
+              : { amount: "", unit: "MB" },
           allowed_mimes: (initial.allowed_mimes ?? []).join(", "),
           local_root: initial.local?.root ?? "uploads",
           s3_endpoint: initial.s3?.endpoint ?? "",
@@ -137,9 +149,19 @@ function PolicyDialog({
     }
   }
 
+  const maxFileEmpty = form.max_file_bytes.amount.trim() === "";
+  const maxFileBytes = maxFileEmpty
+    ? undefined
+    : (byteSizeToBytes(form.max_file_bytes) ?? undefined);
+  const maxFileError = maxFileEmpty
+    ? undefined
+    : maxFileBytes == null || maxFileBytes > MAX_POLICY_FILE_BYTES
+      ? t("admin.storageMaxFileInvalid")
+      : undefined;
+
   const save = useMutation({
     mutationFn: () => {
-      const body = buildUpsert(form);
+      const body = buildUpsert(form, maxFileBytes);
       return initial
         ? api.updatePolicy(initial.id, body)
         : api.createPolicy(body);
@@ -165,7 +187,7 @@ function PolicyDialog({
             {initial ? t("common.edit") : t("admin.storageCreate")}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-3 px-5">
+        <DialogBody className="flex flex-col gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label className="text-sm font-medium text-fg">
@@ -313,14 +335,18 @@ function PolicyDialog({
               </p>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-fg">
+              <label htmlFor="policy-max-file" className="text-sm font-medium text-fg">
                 {t("admin.storageMaxFile")}
               </label>
-              <Input
-                type="number"
+              <ByteSizeField
+                id="policy-max-file"
                 value={form.max_file_bytes}
-                onChange={(e) => set("max_file_bytes", e.target.value)}
-                placeholder="52428800"
+                onChange={(value) => set("max_file_bytes", value)}
+                unitLabel={t("admin.byteSizeUnit")}
+                placeholder="50"
+                invalid={Boolean(maxFileError)}
+                error={maxFileError}
+                hint={t("admin.storageMaxFileHint")}
               />
             </div>
           </div>
@@ -343,14 +369,14 @@ function PolicyDialog({
               onCheckedChange={(v) => set("is_default", v)}
             />
           </label>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             {t("common.cancel")}
           </Button>
           <Button
             variant="primary"
-            disabled={save.isPending || !form.name.trim()}
+            disabled={save.isPending || !form.name.trim() || Boolean(maxFileError)}
             onClick={() => save.mutate()}
           >
             {save.isPending && (
