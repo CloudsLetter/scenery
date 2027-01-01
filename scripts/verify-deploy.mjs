@@ -145,8 +145,19 @@ ok(!/password\s*:/i.test(read("deploy/helm/scenery/values.yaml")), "helm values 
 
 // --- Docs & scripts ---------------------------------------------------------
 const nextCfg = read("apps/web/next.config.ts");
-ok(/output:\s*["']export["']/.test(nextCfg), "next.config uses a static export");
-ok(/NODE_ENV\s*===\s*["']development["']/.test(nextCfg), "dev-only API rewrites are gated on development");
+ok(
+  /import\s*\{[^}]*PHASE_PRODUCTION_BUILD[^}]*\}\s*from\s*["']next\/constants["']/.test(nextCfg) &&
+    /import\s*\{[^}]*PHASE_DEVELOPMENT_SERVER[^}]*\}\s*from\s*["']next\/constants["']/.test(nextCfg),
+  "next.config imports Next.js phase constants",
+);
+ok(
+  /phase\s*===\s*PHASE_PRODUCTION_BUILD\s*\?\s*\{\s*output:\s*["']export["']\s*\}/.test(nextCfg),
+  "next.config enables static export only for production builds",
+);
+ok(
+  /phase\s*===\s*PHASE_DEVELOPMENT_SERVER\s*\?\s*\{[\s\S]*?rewrites:/.test(nextCfg),
+  "dev-only API rewrites are gated on PHASE_DEVELOPMENT_SERVER",
+);
 ok(!fs.existsSync(path.join(root, "apps/web/src/app/api/[...path]/route.ts")), "runtime /api proxy route removed (Go serves it)");
 ok(!fs.existsSync(path.join(root, "apps/web/src/app/i/[...path]/route.ts")), "runtime /i proxy route removed (Go serves it)");
 ok(!fs.existsSync(path.join(root, "apps/web/src/lib/api/proxy.ts")), "frontend proxy helper removed");
