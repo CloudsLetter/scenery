@@ -46,6 +46,11 @@ type app struct {
 
 func newApp(t *testing.T) *app {
 	t.Helper()
+	return newAppWithConfig(t, nil)
+}
+
+func newAppWithConfig(t *testing.T, configure func(*config.Config)) *app {
+	t.Helper()
 	dir := t.TempDir()
 	d, err := db.Open(context.Background(), db.Options{
 		Driver: "sqlite3",
@@ -64,6 +69,9 @@ func newApp(t *testing.T) *app {
 		DSN:       filepath.Join(dir, "test.db"),
 		SecretKey: bytes.Repeat([]byte{0x42}, 32),
 		PublicURL: "http://test.local",
+	}
+	if configure != nil {
+		configure(cfg)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := httptest.NewServer(server.New(server.Deps{Cfg: cfg, DB: d, Log: log, Engine: testEngine}))

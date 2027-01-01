@@ -526,6 +526,24 @@ export interface paths {
         patch: operations["updateSettings"];
         trace?: never;
     };
+    "/api/v1/admin/sso-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取 OIDC SSO 配置（Client Secret 仅返回是否已配置） */
+        get: operations["getSsoConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 更新 OIDC SSO 配置（即时生效；Client Secret 仅写入并加密落库） */
+        patch: operations["updateSsoConfig"];
+        trace?: never;
+    };
     "/api/v1/admin/audit-logs": {
         parameters: {
             query?: never;
@@ -590,9 +608,9 @@ export interface components {
             max_file_bytes: number;
             /** @description 当前 libvips 是否支持 AVIF 编解码 */
             avif_available: boolean;
-            /** @description 是否启用 OIDC SSO（环境变量配置） */
+            /** @description 是否启用 OIDC SSO（后台数据库配置优先，否则回退环境变量） */
             sso_enabled: boolean;
-            /** @description 登录页 SSO 按钮显示名称 */
+            /** @description 登录页 SSO 按钮显示名称（来自当前生效配置） */
             sso_display_name: string;
         };
         BootstrapEnvelope: {
@@ -942,6 +960,51 @@ export interface components {
             webp_quality?: number;
             avif_enabled?: boolean;
             keep_original?: boolean;
+        };
+        SSOConfig: {
+            enabled: boolean;
+            issuer: string;
+            client_id: string;
+            /** @description 是否已保存 Client Secret（永不返回明文） */
+            has_client_secret: boolean;
+            scopes: string;
+            display_name: string;
+            allowed_domains: string[];
+            auto_create: boolean;
+            sync_groups: boolean;
+            /**
+             * @description db 表示后台数据库配置生效；env 表示尚未保存数据库配置，回退环境变量
+             * @enum {string}
+             */
+            source: "db" | "env";
+            /** @description OIDC 回调地址（<SCENERY_PUBLIC_URL>/api/v1/auth/sso/callback） */
+            callback_url: string;
+        };
+        SSOConfigEnvelope: {
+            data?: components["schemas"]["SSOConfig"];
+        };
+        SSOConfigUpdateRequest: {
+            enabled?: boolean;
+            /** @description 合法的 http(s) URL；HTTPS 必需，HTTP 仅允许 localhost/127.0.0.1 用于本地测试 */
+            issuer?: string;
+            client_id?: string;
+            /** @description 仅写入；留空或省略保留原值；永远不会在响应、审计或日志中回显 */
+            client_secret?: string;
+            /** @description 显式清除已保存的 Client Secret（与 client_secret 不能同时设置） */
+            clear_client_secret?: boolean;
+            /**
+             * @description 非空空格分隔的 scope 列表
+             * @default openid email profile
+             */
+            scopes: string;
+            /** @default SSO */
+            display_name: string;
+            /** @description 允许的邮箱域名（规范化小写；后端也兼容逗号分隔字符串） */
+            allowed_domains?: string[];
+            /** @default true */
+            auto_create: boolean;
+            /** @default false */
+            sync_groups: boolean;
         };
         AuditLog: {
             id: string;
@@ -2092,6 +2155,55 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsEnvelope"];
                 };
             };
+        };
+    };
+    getSsoConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOConfigEnvelope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateSsoConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSOConfigUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK（返回掩码后的最新配置，绝不回显明文 Secret） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOConfigEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listAuditLogs: {
