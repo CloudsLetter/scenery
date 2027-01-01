@@ -1,7 +1,7 @@
 "use client";
 
 import { RotateCcw, Trash2 } from "lucide-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -32,15 +32,21 @@ type TrashImage = NonNullable<
 
 export default function TrashPage() {
   const router = useRouter();
-  const trashQuery = useQuery({
+  const trashQuery = useInfiniteQuery({
     queryKey: ["trash"],
-    queryFn: () => api.listTrash({ limit: 100 }),
+    queryFn: ({ pageParam }) =>
+      api.listTrash({ limit: 40, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.meta?.next_cursor ?? undefined,
   });
 
   const [deleteTarget, setDeleteTarget] = useState<TrashImage | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const images: TrashImage[] = trashQuery.data?.data ?? [];
+  const images: TrashImage[] = (trashQuery.data?.pages ?? []).flatMap(
+    (page) => page.data ?? [],
+  );
+  const total = trashQuery.data?.pages[0]?.meta?.total;
 
   const restore = useMutation({
     mutationFn: (shortId: string) => api.restoreImage(shortId),
@@ -71,9 +77,9 @@ export default function TrashPage() {
           <h1 className="text-xl font-semibold text-fg">{t("trash.title")}</h1>
           <p className="text-sm text-fg-secondary">{t("trash.subtitle")}</p>
         </div>
-        {trashQuery.data?.meta?.total != null && (
+        {total != null && (
           <span className="font-mono text-xs text-fg-secondary">
-            {t("common.total", { n: trashQuery.data.meta.total })}
+            {t("common.total", { n: total })}
           </span>
         )}
       </div>
@@ -151,6 +157,20 @@ export default function TrashPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {images.length > 0 && trashQuery.hasNextPage && (
+        <div className="flex justify-center">
+          <Button
+            variant="secondary"
+            onClick={() => void trashQuery.fetchNextPage()}
+            disabled={trashQuery.isFetchingNextPage}
+          >
+            {trashQuery.isFetchingNextPage
+              ? t("common.loading")
+              : t("gallery.loadMore")}
+          </Button>
         </div>
       )}
 

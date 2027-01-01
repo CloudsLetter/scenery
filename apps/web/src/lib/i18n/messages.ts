@@ -423,6 +423,7 @@ const zh = {
   "admin.settingsWebpQuality": "WebP 质量（30–100）",
   "admin.settingsAvif": "生成 AVIF 变体",
   "admin.settingsKeepOriginal": "保留净化原图",
+  "admin.settingsAvifUnavailable": "当前运行环境的 libvips 不支持 AVIF 编解码，已禁用该选项。",
   "admin.settingsSaved": "设置已保存",
   "admin.auditTitle": "审计日志",
   "admin.auditAction": "动作",

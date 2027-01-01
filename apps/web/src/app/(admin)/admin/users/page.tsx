@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Search } from "lucide-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -118,12 +118,17 @@ export default function AdminUsersPage() {
     return () => clearTimeout(id);
   }, [qInput]);
 
-  const usersQuery = useQuery({
+  const usersQuery = useInfiniteQuery({
     queryKey: ["admin-users", q],
-    queryFn: () => api.listUsers({ q: q || undefined }),
+    queryFn: ({ pageParam }) =>
+      api.listUsers({ q: q || undefined, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.meta?.next_cursor ?? undefined,
   });
 
-  const users = usersQuery.data?.data ?? [];
+  const users = (usersQuery.data?.pages ?? []).flatMap(
+    (page) => page.data ?? [],
+  );
 
   const patchUser = useMutation({
     mutationFn: ({
@@ -261,6 +266,20 @@ export default function AdminUsersPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {users.length > 0 && usersQuery.hasNextPage && (
+        <div className="flex justify-center">
+          <Button
+            variant="secondary"
+            onClick={() => void usersQuery.fetchNextPage()}
+            disabled={usersQuery.isFetchingNextPage}
+          >
+            {usersQuery.isFetchingNextPage
+              ? t("common.loading")
+              : t("gallery.loadMore")}
+          </Button>
         </div>
       )}
 

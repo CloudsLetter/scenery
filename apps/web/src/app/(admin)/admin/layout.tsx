@@ -14,10 +14,10 @@ export default function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { isLoading, isError, error, user, isAdmin } = useSession();
+  const { isLoading, isFetching, isError, error, user, isAdmin } = useSession();
   const router = useRouter();
 
-  const authLost = isError && isUnauthorized(error);
+  const authLost = isError && !isFetching && isUnauthorized(error);
 
   useEffect(() => {
     if (!isLoading && !authLost && user && !isAdmin) {

@@ -41,11 +41,23 @@ export function SharePage() {
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
-  // 图片列表。
+  // 图片列表（游标分页，逐页加载全部）。
   const [images, setImages] = useState<ShareImage[]>([]);
   const [imagesLoading, setImagesLoading] = useState(false);
+  const [imagesLoadingMore, setImagesLoadingMore] = useState(false);
   const [imagesError, setImagesError] = useState<unknown>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  // 锁定倒计时每秒递减，归零后可重试。
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const id = setTimeout(() => {
+      setLockoutSeconds((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [lockoutSeconds]);
 
   // 初始：拉取分享元数据，决定展示形态（异步回调内 setState）。
   useEffect(() => {
@@ -61,9 +73,11 @@ export function SharePage() {
           setStage("locked");
         } else {
           setImagesLoading(true);
-          const result = await api.listShareImages(code, { limit: 100 });
+          const result = await api.listShareImages(code, { limit: 40 });
           if (cancelled) return;
           setImages(result.data ?? []);
+          setNextCursor(result.meta?.next_cursor ?? null);
+          setHasMore(Boolean(result.meta?.has_more));
           setStage("browsing");
         }
       } catch (err) {
@@ -84,14 +98,39 @@ export function SharePage() {
     setImagesLoading(true);
     setImagesError(null);
     try {
-      const result = await api.listShareImages(code, { limit: 100 });
+      const result = await api.listShareImages(code, { limit: 40 });
       setImages(result.data ?? []);
+      setNextCursor(result.meta?.next_cursor ?? null);
+      setHasMore(Boolean(result.meta?.has_more));
       setStage("browsing");
     } catch (err) {
       setImagesError(err);
       setStage("error");
     } finally {
       setImagesLoading(false);
+    }
+  }
+
+  async function loadMoreImages() {
+    if (!hasMore || imagesLoadingMore) return;
+    setImagesLoadingMore(true);
+    setImagesError(null);
+    try {
+      const result = await api.listShareImages(code, {
+        limit: 40,
+        cursor: nextCursor ?? undefined,
+      });
+      setImages((prev) => {
+        const seen = new Set(prev.map((img) => img.short_id));
+        const appended = (result.data ?? []).filter((img) => !seen.has(img.short_id));
+        return [...prev, ...appended];
+      });
+      setNextCursor(result.meta?.next_cursor ?? null);
+      setHasMore(Boolean(result.meta?.has_more));
+    } catch (err) {
+      setImagesError(err);
+    } finally {
+      setImagesLoadingMore(false);
     }
   }
 
@@ -102,6 +141,9 @@ export function SharePage() {
     setUnlockError(null);
     try {
       await api.unlockShare(code, password);
+      // 解锁后重新拉取分享元数据以获取描述/过期时间。
+      const info = await api.getShare(code);
+      setShareInfo(info);
       await loadImages();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -200,7 +242,12 @@ export function SharePage() {
                 )}
               </p>
             )}
-            <Button type="submit" variant="primary" size="lg" disabled={unlocking}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              disabled={unlocking || lockoutSeconds > 0}
+            >
               {unlocking && (
                 <Loader2 size={16} strokeWidth={1.65} className="animate-spin" />
               )}
@@ -233,7 +280,11 @@ export function SharePage() {
             {shareInfo?.name ?? t("common.appName")}
           </h1>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-secondary">
-            <span>{t("share.imagesCount", { n: images.length })}</span>
+            <span>
+              {t("share.imagesCount", {
+                n: shareInfo?.image_count ?? images.length,
+              })}
+            </span>
             {shareInfo?.owner_username && (
               <span>
                 {t("share.ownerBy", { name: shareInfo.owner_username })}
@@ -283,6 +334,18 @@ export function SharePage() {
                 </p>
               </button>
             ))}
+          </div>
+        )}
+
+        {hasMore && (
+          <div className="flex justify-center">
+            <Button
+              variant="secondary"
+              onClick={() => void loadMoreImages()}
+              disabled={imagesLoadingMore}
+            >
+              {imagesLoadingMore ? t("common.loading") : t("gallery.loadMore")}
+            </Button>
           </div>
         )}
       </div>

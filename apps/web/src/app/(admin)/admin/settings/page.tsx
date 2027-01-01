@@ -27,6 +27,7 @@ export default function AdminSettingsPage() {
   const [webpQuality, setWebpQuality] = useState("82");
   const [avifEnabled, setAvifEnabled] = useState(false);
   const [keepOriginal, setKeepOriginal] = useState(true);
+  const avifAvailable = settingsQuery.data?.avif_available ?? false;
 
   // 数据到达时对齐一次（渲染期状态调整）。
   const [synced, setSynced] = useState(false);
@@ -36,7 +37,7 @@ export default function AdminSettingsPage() {
     setRegistrationEnabled(settingsQuery.data.registration_enabled);
     setTrashDays(String(settingsQuery.data.trash_retention_days));
     setWebpQuality(String(settingsQuery.data.webp_quality));
-    setAvifEnabled(settingsQuery.data.avif_enabled);
+    setAvifEnabled(avifAvailable && settingsQuery.data.avif_enabled);
     setKeepOriginal(settingsQuery.data.keep_original);
   }
 
@@ -146,11 +147,22 @@ export default function AdminSettingsPage() {
         </div>
 
         {/* AVIF。 */}
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-medium text-fg">
-            {t("admin.settingsAvif")}
-          </p>
-          <Switch checked={avifEnabled} onCheckedChange={setAvifEnabled} />
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium text-fg">
+              {t("admin.settingsAvif")}
+            </p>
+            <Switch
+              checked={avifAvailable && avifEnabled}
+              disabled={!avifAvailable}
+              onCheckedChange={setAvifEnabled}
+            />
+          </div>
+          {!avifAvailable && (
+            <p className="text-xs text-fg-secondary">
+              {t("admin.settingsAvifUnavailable")}
+            </p>
+          )}
         </div>
 
         {/* 原图保留。 */}

@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { queryClient } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import * as api from "@/lib/api/client";
@@ -49,15 +50,18 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      if (mode === "login") {
-        await api.login({ identifier: identifier.trim(), password });
-      } else {
-        await api.register({
-          username: username.trim(),
-          email: email.trim(),
-          password,
-        });
-      }
+      const session =
+        mode === "login"
+          ? await api.login({ identifier: identifier.trim(), password })
+          : await api.register({
+              username: username.trim(),
+              email: email.trim(),
+              password,
+            });
+      // 公开页可能已把 /auth/me 的 401 写入共享缓存；登录/注册后清除旧状态
+      // 并写入新会话，避免工作台立即被旧的 401 弹回 /login。
+      queryClient.removeQueries({ queryKey: ["session"] });
+      queryClient.setQueryData(["session"], session.user);
       router.replace("/gallery");
     } catch (err) {
       if (err instanceof ApiError) {

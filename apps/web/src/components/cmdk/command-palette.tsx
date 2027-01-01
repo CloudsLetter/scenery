@@ -17,10 +17,10 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/lib/api/client";
-import { useSession } from "@/lib/api/use-session";
+import { isProtectedPathname, useSession } from "@/lib/api/use-session";
 import { pickThumbUrl } from "@/lib/format";
 import { registerHotkey } from "@/lib/hotkeys";
 import { t } from "@/lib/i18n/messages";
@@ -46,7 +46,10 @@ interface Command {
 
 export function CommandPalette() {
   const router = useRouter();
-  const { user, isAdmin } = useSession();
+  const pathname = usePathname();
+  const { user, isAdmin } = useSession({
+    enabled: isProtectedPathname(pathname),
+  });
   const { resolved, setPreference } = useTheme();
 
   const [open, setOpen] = useState(false);

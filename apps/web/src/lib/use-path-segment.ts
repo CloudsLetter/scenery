@@ -1,38 +1,34 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
+import { parseSegment } from "./path-segment";
 
-/** 从 pathname 中解析 `/parent/<segment>` 的 segment，缺失时返回 ""。 */
-function parseSegment(parent: string, pathname: string): string {
-  const parts = pathname.split("/").filter(Boolean);
-  const index = parts.indexOf(parent);
-  const raw = index >= 0 ? parts[index + 1] : undefined;
-  if (!raw) return "";
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    // 非法百分号编码（如 /image/%zz）：按原样使用。
-    return raw;
-  }
-}
-
-function subscribe(onStoreChange: () => void): () => void {
-  window.addEventListener("popstate", onStoreChange);
-  return () => window.removeEventListener("popstate", onStoreChange);
+function subscribe(): () => void {
+  // Navigation updates are delivered by usePathname; this subscription is
+  // only required to give useSyncExternalStore its stable shape.
+  return () => undefined;
 }
 
 /**
  * 读取 `/parent/<segment>` 中的 `<segment>`（如 /image/abc → "abc"）。
  *
- * `output: "export"` 无法为任意 id 预渲染页面，动态详情路由只导出一份 shell，
- * 真实参数只能在浏览器里从 location 解析。外部存储模式让预渲染（服务端快照
- * ""）与挂载后的客户端取值之间由 React 平滑切换，不产生 hydration 不匹配。
+ * 以 next/navigation 的 usePathname() 为快照来源：Next App Router 客户端
+ * 导航（router.push / pushState）会更新 pathname，因此 /image/a → /image/b
+ * 这类同模板动态路由切换也会立即刷新；同时用 useSyncExternalStore 的
+ * 服务端快照 "" 保持静态导出预渲染与 hydration 兼容。
+ *
  * 因此调用方必须以 `enabled: segment !== ""` 或等价方式 gate 住数据请求。
  */
 export function usePathSegment(parent: string): string {
+  const pathname = usePathname();
   return useSyncExternalStore(
     subscribe,
-    () => parseSegment(parent, window.location.pathname),
+    () =>
+      parseSegment(
+        parent,
+        pathname || (typeof window !== "undefined" ? window.location.pathname : ""),
+      ),
     () => "",
   );
 }

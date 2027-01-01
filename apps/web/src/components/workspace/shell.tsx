@@ -183,15 +183,16 @@ function SidebarContent({
  * 390px 视口下侧栏收敛为抽屉；全页拖拽与 Ctrl+V 上传全局生效。
  */
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
-  const { isLoading, isError, error, user } = useSession();
+  const { isLoading, isFetching, isError, error, user } = useSession();
   const router = useRouter();
   const pathname = usePathname();
   const { setPreference, resolved } = useTheme();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
 
-  // 401 → 登录页；其余错误正常抛错态由页面处理。
-  const authLost = isError && isUnauthorized(error);
+  // 仅在请求静止（非 fetching）且确认 401 时跳转，避免登录后旧缓存 401
+  // 或正在重取的瞬间把用户弹回 /login。
+  const authLost = isError && !isFetching && isUnauthorized(error);
 
   useEffect(() => {
     if (authLost) {

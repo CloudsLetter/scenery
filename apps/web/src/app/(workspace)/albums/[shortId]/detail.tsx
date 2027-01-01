@@ -8,7 +8,7 @@ import {
   Share2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Lightbox } from "@/components/lightbox/lightbox";
 import { Button } from "@/components/ui/button";
@@ -56,15 +56,20 @@ export function AlbumDetailPage() {
     retry: false,
   });
 
-  const imagesQuery = useQuery({
+  const imagesQuery = useInfiniteQuery({
     queryKey: ["albums", "detail", shortId, "images"],
-    queryFn: () => api.listAlbumImages(shortId, { limit: 100 }),
+    queryFn: ({ pageParam }) =>
+      api.listAlbumImages(shortId, { limit: 40, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.meta?.next_cursor ?? undefined,
     enabled: shortId !== "",
     retry: false,
   });
 
   const album = albumQuery.data;
-  const images: GalleryImage[] = imagesQuery.data?.data ?? [];
+  const images: GalleryImage[] = (imagesQuery.data?.pages ?? []).flatMap(
+    (page) => page.data ?? [],
+  );
 
   // —— 编辑表单状态（数据到达时对齐一次）。 ——
   const [name, setName] = useState("");
@@ -104,7 +109,7 @@ export function AlbumDetailPage() {
     mutationFn: () =>
       api.updateAlbum(shortId, {
         name: name.trim(),
-        description: description.trim() || undefined,
+        description: description.trim() || null,
         visibility,
       }),
     onSuccess: () => {
@@ -468,6 +473,20 @@ export function AlbumDetailPage() {
               />
               {/* 封面选择层：点击设置封面角标。 */}
               <div className="pointer-events-none absolute inset-0" />
+            </div>
+          )}
+
+          {images.length > 0 && imagesQuery.hasNextPage && (
+            <div className="flex justify-center">
+              <Button
+                variant="secondary"
+                onClick={() => void imagesQuery.fetchNextPage()}
+                disabled={imagesQuery.isFetchingNextPage}
+              >
+                {imagesQuery.isFetchingNextPage
+                  ? t("common.loading")
+                  : t("gallery.loadMore")}
+              </Button>
             </div>
           )}
 

@@ -54,6 +54,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   SETUP_COMPLETED: "站点已完成初始化。",
   ALREADY_EXISTS: "该资源已存在。",
   STILL_REFERENCED: "资源仍被引用，暂时无法删除。",
+  LAST_POLICY: "至少需要保留一个存储策略。",
+  AVIF_UNAVAILABLE: "当前运行环境不支持 AVIF 编解码。",
   PAYLOAD_TOO_LARGE: "文件超出大小上限。",
   QUOTA_EXCEEDED: "存储配额不足，请清理空间或联系管理员。",
   IMAGE_UNSUPPORTED_MEDIA_TYPE:

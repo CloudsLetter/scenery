@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Search } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import * as api from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { t, type MessageKey } from "@/lib/i18n/messages";
@@ -61,20 +62,27 @@ export default function AdminAuditLogsPage() {
     return () => clearTimeout(id);
   }, [actorId]);
 
-  const logsQuery = useQuery({
-    queryKey: ["admin-audit-logs", { action, actorId: debouncedActor, from, to }],
-    queryFn: () =>
+  const logsQuery = useInfiniteQuery({
+    queryKey: [
+      "admin-audit-logs",
+      { action, actorId: debouncedActor, from, to },
+    ],
+    queryFn: ({ pageParam }) =>
       api.listAuditLogs({
-      action: action !== "all" ? action : undefined,
-      actor_id: debouncedActor || undefined,
-      from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
-      to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined,
-      limit: 100,
+        action: action !== "all" ? action : undefined,
+        actor_id: debouncedActor || undefined,
+        from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
+        to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined,
+        limit: 50,
+        cursor: pageParam,
       }),
-    placeholderData: (prev) => prev,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.meta?.next_cursor ?? undefined,
   });
 
-  const logs = logsQuery.data?.data ?? [];
+  const logs = (logsQuery.data?.pages ?? []).flatMap(
+    (page) => page.data ?? [],
+  );
 
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
@@ -200,6 +208,20 @@ export default function AdminAuditLogsPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {logs.length > 0 && logsQuery.hasNextPage && (
+        <div className="flex justify-center">
+          <Button
+            variant="secondary"
+            onClick={() => void logsQuery.fetchNextPage()}
+            disabled={logsQuery.isFetchingNextPage}
+          >
+            {logsQuery.isFetchingNextPage
+              ? t("common.loading")
+              : t("gallery.loadMore")}
+          </Button>
         </div>
       )}
     </div>

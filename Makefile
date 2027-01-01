@@ -39,6 +39,7 @@ test:
 verify: lint test
 	cd $(SERVER_DIR) && go build -o $(BIN_DIR)/scenery ./cmd/scenery
 	pnpm --filter web typecheck
+	pnpm --filter web test
 	pnpm --filter web build
 	bash scripts/coverage-check.sh
 	pnpm --filter api-contract exec redocly lint openapi.yaml

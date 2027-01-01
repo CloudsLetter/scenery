@@ -76,6 +76,9 @@ jobs:
       - name: TypeScript typecheck
         run: pnpm --filter web typecheck
 
+      - name: Web routing tests
+        run: pnpm --filter web test
+
       - name: Next.js production build
         run: pnpm --filter web build
 

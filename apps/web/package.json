@@ -6,7 +6,8 @@
     "dev": "next dev --port 3000",
     "build": "next build && node scripts/check-export.mjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/path-segment.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-context-menu": "^2.5.3",
