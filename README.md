@@ -18,7 +18,7 @@ Scenery 面向个人开发者、独立创作者、摄影爱好者与技术团队
 | 层 | 技术 |
 |---|---|
 | 后端 | Go 1.27 · Chi v5 · Ent v0.14 · SQLite (WAL，预留 PostgreSQL) · libvips · aws-sdk-go-v2 |
-| 前端 | Next.js (App Router) · TypeScript · Tailwind CSS v4 · Radix 原语 · Motion · Lucide Icons · TanStack Query · Zustand |
+| 前端 | Vite · React Router v7 (BrowserRouter) · TypeScript · Tailwind CSS v4 · Radix 原语 · Motion · Lucide Icons · TanStack Query · Zustand |
 | 契约 | OpenAPI 3.1（`packages/api-contract/openapi.yaml` 为唯一事实源，自动生成 TS 类型） |
 | 部署 | Docker · Docker Compose · Kubernetes · Helm Chart |
 
@@ -35,7 +35,7 @@ make install
 # 3. 启动后端（SQLite + 本地存储，默认 http://localhost:8080）
 make dev-api
 
-# 4. 启动前端（默认 http://localhost:3000）
+# 4. 启动前端（Vite，默认 http://localhost:3000，代理 /api 与 /i 到 :8080）
 make dev-web
 ```
 

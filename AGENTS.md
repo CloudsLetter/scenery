@@ -13,7 +13,7 @@
 ```text
 packages/api-contract/   OpenAPI 3.1 契约（唯一事实源）+ 生成的 TS 类型
 apps/server/             Go 后端（cmd/scenery、ent/、internal/、test/）
-apps/web/                Next.js 前端（src/app 路由组、components、features、lib、stores）
+apps/web/                Vite SPA 前端（src/router.tsx 路由表、src/app 路由组件、components、features、lib、stores）
 scripts/bootstrap/       用户态工具链（toolchain.sh / env.sh）
 scripts/                 gen/coverage/smoke/verify-deploy 等自动化脚本
 deploy/                  docker / compose / k8s / helm 交付物
