@@ -37,6 +37,18 @@
     background-color: var(--accent-subtle);
   }
 
+  /* 隐藏 number 输入的原生上下微调按钮，保持统一输入控件外观。 */
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
   /* 等宽参数排版：尺寸 / 体积 / 哈希 / URL / 快捷键数字对齐。 */
   code,
   kbd,
@@ -46,7 +58,7 @@
 }
 
 @layer utilities {
-  /* 2px Jade Teal 焦点环，offset 2px（docs/DESIGN.md §8）。 */
+  /* 2px 墨色焦点环，offset 2px（docs/DESIGN.md §8）。 */
   .focus-ring {
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
@@ -85,7 +97,7 @@
   }
 }
 
-/* 上传进度条（Jade Teal 克制点缀）。 */
+/* 上传进度条（墨色强调）。 */
 @keyframes scenery-pulse {
   0%,
   100% {

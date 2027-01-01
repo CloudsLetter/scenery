@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Precision Studio 输入控件：14px 字、5px 圆角、1px 边框，
- * focus 边框 Jade Teal + 2px 焦点环 offset 2px。
+ * focus 边框墨色 + 2px 焦点环 offset 2px。
  */
 const fieldClass = [
   "w-full rounded-sm border border-border bg-surface px-2.5 text-base text-fg",

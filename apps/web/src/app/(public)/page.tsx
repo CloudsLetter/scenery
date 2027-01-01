@@ -57,7 +57,7 @@ function CopyRow({
   };
 
   return (
-    <div className="flex items-center gap-0 rounded-sm border border-border bg-surface">
+    <div className="flex min-w-0 items-center gap-0 rounded-sm border border-border bg-surface">
       <span className="shrink-0 border-r border-border px-2.5 py-2 text-xs font-medium text-fg-secondary">
         {label}
       </span>
@@ -362,9 +362,9 @@ export default function HomePage() {
             <p className="text-sm text-fg-secondary">{t("home.demoSubtitle")}</p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-[2fr_3fr]">
+          <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             {/* 演示图片选择。 */}
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid min-w-0 grid-cols-4 gap-2">
               {DEMO_PHOTOS.map((photo, i) => (
                 <button
                   key={photo.file}
@@ -385,7 +385,7 @@ export default function HomePage() {
               ))}
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2">
               <CopyRow label={t("home.demoFormatRaw")} value={links.raw} copyValue={() => copyLinks().raw} />
               <CopyRow label={t("home.demoFormatMarkdown")} value={links.markdown} copyValue={() => copyLinks().markdown} />
               <CopyRow label={t("home.demoFormatHtml")} value={links.html} copyValue={() => copyLinks().html} />

@@ -76,7 +76,7 @@ export default function StylePage() {
               ["fg", "var(--fg)"],
               ["fg-secondary", "var(--fg-secondary)"],
               ["primary", "var(--primary)"],
-              ["accent (Jade Teal)", "var(--accent)"],
+              ["accent (墨色)", "var(--accent)"],
               ["danger", "var(--danger)"],
               ["warning", "var(--warning)"],
             ] as const
@@ -109,7 +109,7 @@ export default function StylePage() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-xl font-semibold">按钮（5px 圆角 · 焦点环 2px Jade offset 2px）</h2>
+        <h2 className="text-xl font-semibold">按钮（5px 圆角 · 焦点环 2px 墨色 offset 2px）</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" size="lg">主操作</Button>
           <Button variant="primary">主操作</Button>

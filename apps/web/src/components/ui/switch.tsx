@@ -3,7 +3,7 @@ import * as SwitchPrimitive from "@radix-ui/react-switch";
 import { forwardRef } from "react";
 import { cn } from "@/lib/utils";
 
-/** 开关：5px 圆角胶囊内的滑块，选中态 Jade Teal 克制点缀。 */
+/** 开关：5px 圆角胶囊内的滑块，选中态使用墨色主题强调。 */
 export const Switch = forwardRef<
   React.ComponentRef<typeof SwitchPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>

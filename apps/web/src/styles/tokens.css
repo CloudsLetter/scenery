@@ -15,10 +15,10 @@
   --primary: #18181b;
   --primary-fg: #fafafa;
 
-  /* Jade Teal — 克制点缀：成功 / 强调 / 上传进度 / 链接 hover。禁止大面积铺色。 */
-  --accent: #0d9488;
-  --accent-fg: #ffffff;
-  --accent-subtle: rgba(13, 148, 136, 0.1);
+  /* 墨色强调：选中态 / 焦点环 / 进度 / 图标，与主色统一，避免额外杂色。 */
+  --accent: var(--primary);
+  --accent-fg: var(--primary-fg);
+  --accent-subtle: rgba(24, 24, 27, 0.08);
 
   --danger: #dc2626;
   --danger-fg: #ffffff;
@@ -46,9 +46,9 @@
   --primary: #f4f4f5;
   --primary-fg: #09090b;
 
-  --accent: #2dd4bf;
-  --accent-fg: #062b28;
-  --accent-subtle: rgba(45, 212, 191, 0.12);
+  --accent: var(--primary);
+  --accent-fg: var(--primary-fg);
+  --accent-subtle: rgba(244, 244, 245, 0.12);
 
   --danger: #f87171;
   --danger-fg: #1a0505;
