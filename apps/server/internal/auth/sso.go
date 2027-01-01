@@ -128,8 +128,18 @@ func (h *Handlers) matchedOIDCGroupIDs(ctx context.Context, names []string) ([]s
 }
 
 func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*ent.User, bool, error) {
+	if h.OIDC == nil {
+		return nil, false, errors.New("oidc not configured")
+	}
+	return h.provisionOIDCUserWithProvider(ctx, h.OIDC, claims)
+}
+
+func (h *Handlers) provisionOIDCUserWithProvider(ctx context.Context, provider *OIDCProvider, claims *oidcClaims) (*ent.User, bool, error) {
+	if provider == nil {
+		return nil, false, errors.New("oidc not configured")
+	}
 	client := h.DB.Client
-	issuer := strings.TrimRight(h.OIDC.cfg.Issuer, "/")
+	issuer := strings.TrimRight(provider.cfg.Issuer, "/")
 	now := time.Now().UTC()
 
 	found, err := client.User.Query().
@@ -141,7 +151,7 @@ func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*
 			return nil, false, newSSOError("该账号已被停用，请联系管理员。")
 		}
 		upd := client.User.UpdateOneID(found.ID).SetLastLoginAt(now)
-		if h.OIDC.cfg.SyncGroups {
+		if provider.cfg.SyncGroups {
 			ids, err := h.matchedOIDCGroupIDs(ctx, claims.Groups)
 			if err != nil {
 				return nil, false, err
@@ -164,7 +174,7 @@ func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*
 	if err != nil {
 		return nil, false, newSSOError("SSO 未返回有效邮箱，无法登录。")
 	}
-	if !allowedEmailDomain(email, h.OIDC.cfg.AllowedDomains) {
+	if !allowedEmailDomain(email, provider.cfg.AllowedDomains) {
 		return nil, false, newSSOError("当前邮箱域名不允许通过 SSO 登录。")
 	}
 
@@ -182,7 +192,7 @@ func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*
 			SetSSOIssuer(issuer).
 			SetSSOSubject(claims.Subject).
 			SetLastLoginAt(now)
-		if h.OIDC.cfg.SyncGroups {
+		if provider.cfg.SyncGroups {
 			ids, err := h.matchedOIDCGroupIDs(ctx, claims.Groups)
 			if err != nil {
 				return nil, false, err
@@ -202,7 +212,7 @@ func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*
 		return nil, false, err
 	}
 
-	if !h.OIDC.cfg.AutoCreate {
+	if !provider.cfg.AutoCreate {
 		return nil, false, newSSOError("SSO 账号尚未开通，请联系管理员。")
 	}
 
@@ -232,7 +242,7 @@ func (h *Handlers) provisionOIDCUser(ctx context.Context, claims *oidcClaims) (*
 		SetSSOIssuer(issuer).
 		SetSSOSubject(claims.Subject).
 		SetLastLoginAt(now)
-	if h.OIDC.cfg.SyncGroups {
+	if provider.cfg.SyncGroups {
 		ids, err := h.matchedOIDCGroupIDs(ctx, claims.Groups)
 		if err != nil {
 			return nil, false, err
@@ -265,8 +275,30 @@ func ssoFail(w http.ResponseWriter, r *http.Request, trustProxy bool, msg string
 	http.Redirect(w, r, "/login?sso_error="+url.QueryEscape(msg), http.StatusFound)
 }
 
+func (h *Handlers) ssoProvider(ctx context.Context) (*OIDCProvider, error) {
+	if h.SSO == nil {
+		return h.OIDC, nil
+	}
+	eff, err := h.SSO.Effective(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !eff.Config.Enabled {
+		return nil, nil
+	}
+	return NewOIDCProvider(eff.Config, h.SSO.Key()), nil
+}
+
 func (h *Handlers) ssoStart(w http.ResponseWriter, r *http.Request) {
-	if h.OIDC == nil {
+	provider, err := h.ssoProvider(r.Context())
+	if err != nil {
+		if h.Log != nil {
+			h.Log.Warn("resolve sso config failed", "err", err)
+		}
+		ssoFail(w, r, h.trustProxy(), "SSO 配置不可用，请稍后重试。")
+		return
+	}
+	if provider == nil {
 		ssoFail(w, r, h.trustProxy(), "SSO 未启用。")
 		return
 	}
@@ -285,7 +317,7 @@ func (h *Handlers) ssoStart(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
-	signed, err := signOIDCState(h.OIDC.secret, oidcState{
+	signed, err := signOIDCState(provider.secret, oidcState{
 		State:    state,
 		Nonce:    nonce,
 		Verifier: verifier,
@@ -307,7 +339,7 @@ func (h *Handlers) ssoStart(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	redirectURI := strings.TrimRight(h.PublicURL, "/") + "/api/v1/auth/sso/callback"
-	authURL, err := h.OIDC.AuthCodeURL(r.Context(), state, nonce, challenge, redirectURI)
+	authURL, err := provider.AuthCodeURL(r.Context(), state, nonce, challenge, redirectURI)
 	if err != nil {
 		h.Log.Warn("oidc discovery failed", "err", err)
 		ssoFail(w, r, h.trustProxy(), "SSO 服务暂不可用，请稍后重试。")
@@ -317,7 +349,15 @@ func (h *Handlers) ssoStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) ssoCallback(w http.ResponseWriter, r *http.Request) {
-	if h.OIDC == nil {
+	provider, err := h.ssoProvider(r.Context())
+	if err != nil {
+		if h.Log != nil {
+			h.Log.Warn("resolve sso config failed", "err", err)
+		}
+		ssoFail(w, r, h.trustProxy(), "SSO 配置不可用，请稍后重试。")
+		return
+	}
+	if provider == nil {
 		ssoFail(w, r, h.trustProxy(), "SSO 未启用。")
 		return
 	}
@@ -332,7 +372,7 @@ func (h *Handlers) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		ssoFail(w, r, h.trustProxy(), "SSO 会话已过期，请重新登录。")
 		return
 	}
-	st, err := verifyOIDCState(h.OIDC.secret, cookie.Value)
+	st, err := verifyOIDCState(provider.secret, cookie.Value)
 	if err != nil {
 		ssoFail(w, r, h.trustProxy(), "SSO 会话无效，请重新登录。")
 		return
@@ -347,24 +387,24 @@ func (h *Handlers) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectURI := strings.TrimRight(h.PublicURL, "/") + "/api/v1/auth/sso/callback"
-	tokenResp, err := h.OIDC.ExchangeCode(r.Context(), code, redirectURI, st.Verifier)
+	tokenResp, err := provider.ExchangeCode(r.Context(), code, redirectURI, st.Verifier)
 	if err != nil {
 		h.Log.Warn("oidc token exchange failed", "err", err)
 		ssoFail(w, r, h.trustProxy(), "SSO 登录失败，请重试。")
 		return
 	}
-	claims, err := h.OIDC.VerifyIDToken(r.Context(), tokenResp.IDToken, st.Nonce)
+	claims, err := provider.VerifyIDToken(r.Context(), tokenResp.IDToken, st.Nonce)
 	if err != nil {
 		h.Log.Warn("oidc id_token rejected", "err", err)
 		ssoFail(w, r, h.trustProxy(), "SSO 身份校验失败，请重试。")
 		return
 	}
-	if claims.Email == "" || (h.OIDC.cfg.SyncGroups && len(claims.Groups) == 0) {
-		if err := h.OIDC.FetchUserInfo(r.Context(), tokenResp.AccessToken, claims); err != nil {
+	if claims.Email == "" || (provider.cfg.SyncGroups && len(claims.Groups) == 0) {
+		if err := provider.FetchUserInfo(r.Context(), tokenResp.AccessToken, claims); err != nil {
 			h.Log.Warn("oidc userinfo failed", "err", err)
 		}
 	}
-	u, created, err := h.provisionOIDCUser(r.Context(), claims)
+	u, created, err := h.provisionOIDCUserWithProvider(r.Context(), provider, claims)
 	if err != nil {
 		h.Log.Warn("oidc provisioning rejected", "err", err)
 		var userErr ssoUserError
@@ -391,7 +431,7 @@ func (h *Handlers) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	audit.Write(r.Context(), h.DB.Client, audit.Entry{
 		ActorID: u.ID, ActorAuthType: audit.AuthSession, Action: action,
 		IP: ip, UserAgent: ua,
-		Detail: map[string]any{"provider": h.OIDC.cfg.Issuer},
+		Detail: map[string]any{"provider": provider.cfg.Issuer},
 	})
 	http.Redirect(w, r, "/gallery", http.StatusFound)
 }

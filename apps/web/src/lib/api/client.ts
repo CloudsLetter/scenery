@@ -552,6 +552,21 @@ export async function updateSettings(body: schemas["SettingsUpdateRequest"]) {
   );
 }
 
+export async function getSsoConfig() {
+  return unwrapData(
+    await request<OkJson<operations["getSsoConfig"]>>("/api/v1/admin/sso-config"),
+  );
+}
+
+export async function updateSsoConfig(body: schemas["SSOConfigUpdateRequest"]) {
+  return unwrapData(
+    await request<OkJson<operations["updateSsoConfig"]>>("/api/v1/admin/sso-config", {
+      method: "PATCH",
+      json: body,
+    }),
+  );
+}
+
 export function listAuditLogs(
   query?: {
     action?: string;

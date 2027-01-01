@@ -14,6 +14,7 @@ import (
 	"scenery/server/internal/audit"
 	"scenery/server/internal/db"
 	"scenery/server/internal/settings"
+	"scenery/server/internal/ssoconfig"
 )
 
 // Handlers implements the auth endpoints.
@@ -26,6 +27,7 @@ type Handlers struct {
 	TrustProxyHops int
 	PublicURL      string
 	OIDC           *OIDCProvider
+	SSO            *ssoconfig.Store
 
 	loginFailures loginFailureTracker
 }

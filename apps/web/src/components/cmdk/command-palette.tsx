@@ -11,6 +11,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -123,6 +124,7 @@ export function CommandPalette() {
       items.push(
         { id: "nav:admin-users", group: t("cmdk.groupNavigate"), label: t("nav.users"), icon: <User size={16} strokeWidth={1.65} />, run: () => navigate("/admin/users") },
         { id: "nav:admin-groups", group: t("cmdk.groupNavigate"), label: t("nav.groups"), icon: <UsersRound size={16} strokeWidth={1.65} />, run: () => navigate("/admin/groups") },
+        { id: "nav:admin-sso", group: t("cmdk.groupNavigate"), label: t("nav.sso"), icon: <ShieldCheck size={16} strokeWidth={1.65} />, run: () => navigate("/admin/sso") },
         { id: "nav:admin-storage", group: t("cmdk.groupNavigate"), label: t("nav.storage"), icon: <HardDrive size={16} strokeWidth={1.65} />, run: () => navigate("/admin/storage") },
         { id: "nav:admin-settings", group: t("cmdk.groupNavigate"), label: t("nav.systemSettings"), icon: <SlidersHorizontal size={16} strokeWidth={1.65} />, run: () => navigate("/admin/settings") },
         { id: "nav:admin-audit", group: t("cmdk.groupNavigate"), label: t("nav.auditLogs"), icon: <ScrollText size={16} strokeWidth={1.65} />, run: () => navigate("/admin/audit-logs") },

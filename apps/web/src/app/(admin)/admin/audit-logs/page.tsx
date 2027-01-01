@@ -38,6 +38,7 @@ const ACTION_PRESETS = [
   "policy.created",
   "policy.updated",
   "settings.updated",
+  "sso.config_updated",
   "user.updated",
   "group.created",
   "group.updated",

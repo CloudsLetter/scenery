@@ -4,6 +4,7 @@ package system
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 	"scenery/server/internal/auth"
 	"scenery/server/internal/db"
 	"scenery/server/internal/settings"
+	"scenery/server/internal/ssoconfig"
 	"scenery/server/internal/vipsengine"
 )
 
@@ -47,6 +49,7 @@ type Handlers struct {
 	TrustProxyHops int
 	SSOEnabled     bool
 	SSODisplayName string
+	SSO            *ssoconfig.Store
 }
 
 // Route mounts the system endpoints.
@@ -84,6 +87,21 @@ func (h *Handlers) bootstrap(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, err)
 		return
 	}
+	ssoEnabled := h.SSOEnabled
+	ssoDisplayName := h.SSODisplayName
+	if h.SSO != nil {
+		if eff, err := h.SSO.Effective(ctx); err == nil {
+			ssoEnabled = eff.Config.Enabled
+			ssoDisplayName = eff.Config.DisplayName
+		} else {
+			ssoEnabled = false
+			ssoDisplayName = ssoconfig.DefaultDisplayName
+			slog.WarnContext(ctx, "resolve sso config failed", "err", err)
+		}
+	}
+	if ssoDisplayName == "" {
+		ssoDisplayName = ssoconfig.DefaultDisplayName
+	}
 	dto := bootstrapDTO{
 		SetupCompleted:   !required,
 		RegistrationOpen: h.Settings.RegistrationOpen(ctx),
@@ -91,8 +109,8 @@ func (h *Handlers) bootstrap(w http.ResponseWriter, r *http.Request) {
 		AllowedMimes:     allowedMimesFor(h.avifAvailable()),
 		MaxFileBytes:     DefaultMaxFileBytes,
 		AvifAvailable:    h.avifAvailable(),
-		SSOEnabled:       !required && h.SSOEnabled,
-		SSODisplayName:   h.SSODisplayName,
+		SSOEnabled:       !required && ssoEnabled,
+		SSODisplayName:   ssoDisplayName,
 	}
 	if !required {
 		// Surface the default policy's limits once the site is initialized.

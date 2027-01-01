@@ -746,6 +746,43 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SettingsEnvelope" }
 
+  /api/v1/admin/sso-config:
+    get:
+      tags: [admin]
+      operationId: getSsoConfig
+      summary: 读取 OIDC SSO 配置（Client Secret 仅返回是否已配置）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOConfigEnvelope" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      tags: [admin]
+      operationId: updateSsoConfig
+      summary: 更新 OIDC SSO 配置（即时生效；Client Secret 仅写入并加密落库）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSOConfigUpdateRequest" }
+      responses:
+        "200":
+          description: OK（返回掩码后的最新配置，绝不回显明文 Secret）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOConfigEnvelope" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /api/v1/admin/audit-logs:
     get:
       tags: [admin]
@@ -917,8 +954,8 @@ components:
         allowed_mimes: { type: array, items: { type: string } }
         max_file_bytes: { type: integer }
         avif_available: { type: boolean, description: 当前 libvips 是否支持 AVIF 编解码 }
-        sso_enabled: { type: boolean, description: 是否启用 OIDC SSO（环境变量配置） }
-        sso_display_name: { type: string, description: 登录页 SSO 按钮显示名称 }
+        sso_enabled: { type: boolean, description: 是否启用 OIDC SSO（后台数据库配置优先，否则回退环境变量） }
+        sso_display_name: { type: string, description: 登录页 SSO 按钮显示名称（来自当前生效配置） }
     BootstrapEnvelope:
       type: object
       properties:
@@ -1333,6 +1370,47 @@ components:
         webp_quality: { type: integer, minimum: 30, maximum: 100 }
         avif_enabled: { type: boolean }
         keep_original: { type: boolean }
+
+    SSOConfig:
+      type: object
+      required: [enabled, issuer, client_id, has_client_secret, scopes, display_name, allowed_domains, auto_create, sync_groups, source, callback_url]
+      properties:
+        enabled: { type: boolean }
+        issuer: { type: string }
+        client_id: { type: string }
+        has_client_secret: { type: boolean, description: 是否已保存 Client Secret（永不返回明文） }
+        scopes: { type: string }
+        display_name: { type: string }
+        allowed_domains:
+          type: array
+          items: { type: string }
+        auto_create: { type: boolean }
+        sync_groups: { type: boolean }
+        source:
+          type: string
+          enum: [db, env]
+          description: "db 表示后台数据库配置生效；env 表示尚未保存数据库配置，回退环境变量"
+        callback_url: { type: string, description: "OIDC 回调地址（<SCENERY_PUBLIC_URL>/api/v1/auth/sso/callback）" }
+    SSOConfigEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/SSOConfig" }
+    SSOConfigUpdateRequest:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        issuer: { type: string, description: "合法的 http(s) URL；HTTPS 必需，HTTP 仅允许 localhost/127.0.0.1 用于本地测试" }
+        client_id: { type: string, maxLength: 255 }
+        client_secret: { type: string, description: "仅写入；留空或省略保留原值；永远不会在响应、审计或日志中回显" }
+        clear_client_secret: { type: boolean, description: "显式清除已保存的 Client Secret（与 client_secret 不能同时设置）" }
+        scopes: { type: string, default: "openid email profile", description: "非空空格分隔的 scope 列表" }
+        display_name: { type: string, maxLength: 64, default: SSO }
+        allowed_domains:
+          type: array
+          items: { type: string }
+          description: "允许的邮箱域名（规范化小写；后端也兼容逗号分隔字符串）"
+        auto_create: { type: boolean, default: true }
+        sync_groups: { type: boolean, default: false }
 
     AuditLog:
       type: object

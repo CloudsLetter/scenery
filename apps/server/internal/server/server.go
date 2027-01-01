@@ -22,6 +22,7 @@ import (
 	"scenery/server/internal/policy"
 	"scenery/server/internal/settings"
 	"scenery/server/internal/share"
+	"scenery/server/internal/ssoconfig"
 	"scenery/server/internal/system"
 	"scenery/server/internal/token"
 	"scenery/server/internal/vipsengine"
@@ -43,6 +44,7 @@ func New(d Deps) http.Handler {
 	store := settings.New(d.DB.Client)
 	registry := policy.NewRegistry(d.Cfg.DataDir, d.Cfg.SecretKey)
 	admin.SetSecretKey(d.Cfg.SecretKey)
+	ssoStore := ssoconfig.New(d.DB.Client, d.Cfg.SecretKey, d.Cfg.OIDC)
 
 	authHandlers := &auth.Handlers{
 		DB:             d.DB,
@@ -52,7 +54,7 @@ func New(d Deps) http.Handler {
 		TrustProxy:     d.Cfg.TrustProxy,
 		TrustProxyHops: d.Cfg.TrustProxyHops,
 		PublicURL:      d.Cfg.PublicURL,
-		OIDC:           auth.NewOIDCProvider(d.Cfg.OIDC, d.Cfg.SecretKey),
+		SSO:            ssoStore,
 	}
 	systemHandlers := &system.Handlers{
 		DB:             d.DB,
@@ -63,6 +65,7 @@ func New(d Deps) http.Handler {
 		TrustProxyHops: d.Cfg.TrustProxyHops,
 		SSOEnabled:     d.Cfg.OIDC.Enabled,
 		SSODisplayName: d.Cfg.OIDC.DisplayName,
+		SSO:            ssoStore,
 	}
 
 	imageService := &image.Service{
@@ -90,6 +93,7 @@ func New(d Deps) http.Handler {
 		Settings: store,
 		Registry: registry,
 		Engine:   d.Engine,
+		SSO:      ssoStore,
 	}
 	deliveryHandlers := &delivery.Handler{
 		DB:       d.DB,

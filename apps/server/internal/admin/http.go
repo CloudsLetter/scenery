@@ -28,6 +28,7 @@ import (
 	"scenery/server/internal/db"
 	"scenery/server/internal/policy"
 	"scenery/server/internal/settings"
+	"scenery/server/internal/ssoconfig"
 	"scenery/server/internal/storage"
 	s3drv "scenery/server/internal/storage/s3"
 	"scenery/server/internal/vipsengine"
@@ -40,6 +41,7 @@ type Handlers struct {
 	Settings *settings.Store
 	Registry *policy.Registry
 	Engine   vipsengine.Engine
+	SSO      *ssoconfig.Store
 }
 
 // Route mounts the endpoints under an admin-guarded group.
@@ -57,6 +59,8 @@ func (h *Handlers) Route(r chi.Router) {
 	r.Delete("/admin/groups/{id}", h.deleteGroup)
 	r.Get("/admin/settings", h.getSettings)
 	r.Patch("/admin/settings", h.updateSettings)
+	r.Get("/admin/sso-config", h.getSSOConfig)
+	r.Patch("/admin/sso-config", h.updateSSOConfig)
 	r.Get("/admin/audit-logs", h.listAuditLogs)
 }
 

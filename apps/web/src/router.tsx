@@ -28,6 +28,7 @@ const TokensPage = lazy(() => import("./app/(workspace)/tokens/page"));
 const SettingsPage = lazy(() => import("./app/(workspace)/settings/page"));
 const AdminUsersPage = lazy(() => import("./app/(admin)/admin/users/page"));
 const AdminGroupsPage = lazy(() => import("./app/(admin)/admin/groups/page"));
+const AdminSsoPage = lazy(() => import("./app/(admin)/admin/sso/page"));
 const AdminStoragePage = lazy(() => import("./app/(admin)/admin/storage/page"));
 const AdminSettingsPage = lazy(() => import("./app/(admin)/admin/settings/page"));
 const AdminAuditLogsPage = lazy(() => import("./app/(admin)/admin/audit-logs/page"));
@@ -146,6 +147,7 @@ export function AppRoutes() {
       <Route path="/admin" element={<AdminGuard />}>
         <Route path="/admin/users" element={routeElement(AdminUsersPage, tableFallback)} />
         <Route path="/admin/groups" element={routeElement(AdminGroupsPage, tableFallback)} />
+        <Route path="/admin/sso" element={routeElement(AdminSsoPage)} />
         <Route path="/admin/storage" element={routeElement(AdminStoragePage, tableFallback)} />
         <Route path="/admin/settings" element={routeElement(AdminSettingsPage)} />
         <Route path="/admin/audit-logs" element={routeElement(AdminAuditLogsPage, tableFallback)} />
