@@ -22,6 +22,8 @@ const ACTION_PRESETS = [
   "auth.login",
   "auth.login_failed",
   "auth.logout",
+  "auth.sso_login",
+  "auth.sso_register",
   "image.upload",
   "image.upload_dedup",
   "image.rejected_mime",
@@ -37,6 +39,9 @@ const ACTION_PRESETS = [
   "policy.updated",
   "settings.updated",
   "user.updated",
+  "group.created",
+  "group.updated",
+  "group.deleted",
 ] as const;
 
 const authTypeLabel: Record<string, MessageKey> = {

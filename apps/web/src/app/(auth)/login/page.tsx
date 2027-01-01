@@ -1,5 +1,5 @@
 
-import { Loader2 } from "lucide-react";
+import { Loader2, LogIn } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { queryClient } from "@/lib/query-client";
@@ -17,12 +17,17 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [setupDone, setSetupDone] = useState(true);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+  const [ssoDisplayName, setSsoDisplayName] = useState("SSO");
 
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    const ssoError = new URLSearchParams(window.location.search).get("sso_error");
+    return ssoError ? ssoError : null;
+  });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -33,6 +38,8 @@ export default function LoginPage() {
         if (cancelled) return;
         setRegistrationOpen(b.registration_enabled);
         setSetupDone(b.setup_completed);
+        setSsoEnabled(b.sso_enabled);
+        setSsoDisplayName(b.sso_display_name || "SSO");
         if (!b.setup_completed) navigate("/setup", { replace: true });
       })
       .catch(() => {
@@ -194,6 +201,23 @@ export default function LoginPage() {
                 : t("register.submit")}
           </Button>
         </form>
+
+        {ssoEnabled && (
+          <>
+            <div className="my-4 flex items-center gap-3 text-xs text-fg-secondary">
+              <span className="h-px flex-1 bg-border" />
+              {t("login.or")}
+              <span className="h-px flex-1 bg-border" />
+            </div>
+            <a
+              href="/api/v1/auth/sso/start"
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-sm border border-border bg-surface text-base font-medium text-fg transition-colors duration-150 hover:bg-surface-subtle"
+            >
+              <LogIn size={16} strokeWidth={1.65} />
+              {t("login.sso", { provider: ssoDisplayName })}
+            </a>
+          </>
+        )}
 
         <div className="mt-4 flex items-center justify-between text-sm">
           {registrationOpen ? (

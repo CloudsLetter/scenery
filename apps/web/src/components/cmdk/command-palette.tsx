@@ -15,6 +15,7 @@ import {
   Sun,
   Trash2,
   User,
+  UsersRound,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -121,6 +122,7 @@ export function CommandPalette() {
     if (isAdmin) {
       items.push(
         { id: "nav:admin-users", group: t("cmdk.groupNavigate"), label: t("nav.users"), icon: <User size={16} strokeWidth={1.65} />, run: () => navigate("/admin/users") },
+        { id: "nav:admin-groups", group: t("cmdk.groupNavigate"), label: t("nav.groups"), icon: <UsersRound size={16} strokeWidth={1.65} />, run: () => navigate("/admin/groups") },
         { id: "nav:admin-storage", group: t("cmdk.groupNavigate"), label: t("nav.storage"), icon: <HardDrive size={16} strokeWidth={1.65} />, run: () => navigate("/admin/storage") },
         { id: "nav:admin-settings", group: t("cmdk.groupNavigate"), label: t("nav.systemSettings"), icon: <SlidersHorizontal size={16} strokeWidth={1.65} />, run: () => navigate("/admin/settings") },
         { id: "nav:admin-audit", group: t("cmdk.groupNavigate"), label: t("nav.auditLogs"), icon: <ScrollText size={16} strokeWidth={1.65} />, run: () => navigate("/admin/audit-logs") },

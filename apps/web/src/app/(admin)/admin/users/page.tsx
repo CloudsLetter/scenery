@@ -1,6 +1,6 @@
 
 import { Loader2, Search } from "lucide-react";
-import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ByteSizeField } from "@/components/ui/byte-size-field";
@@ -37,6 +37,7 @@ import { queryClient } from "@/lib/query-client";
 import type { schemas } from "@/lib/api/client";
 
 type AdminUser = schemas["AdminUser"] & { last_login_at?: string | null };
+type Group = schemas["Group"];
 
 /** 配额上限（1 PiB），避免超出安全整数或明显异常的值。 */
 const MAX_QUOTA_BYTES = 1024 ** 5;
@@ -142,6 +143,90 @@ function QuotaDialog({
   );
 }
 
+function GroupAssignDialog({
+  user,
+  groups,
+  onClose,
+}: {
+  user: AdminUser;
+  groups: Group[];
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<string[]>(user.group_ids ?? []);
+
+  const save = useMutation({
+    mutationFn: () => api.updateUser(user.id, { group_ids: selected }),
+    onSuccess: () => {
+      invalidateUsers();
+      toastSuccess(t("admin.usersGroupsSaved"));
+      onClose();
+    },
+    onError: (err) => toastError(err),
+  });
+
+  const toggle = (id: string, checked: boolean) => {
+    setSelected((prev) =>
+      checked ? [...prev, id] : prev.filter((gid) => gid !== id),
+    );
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {t("admin.usersGroupsDialogTitle", { name: user.username })}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody className="flex flex-col gap-2">
+          {groups.length === 0 ? (
+            <p className="text-sm text-fg-secondary">
+              {t("admin.usersGroupsEmpty")}
+            </p>
+          ) : (
+            groups.map((group) => (
+              <label
+                key={group.id}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-sm border border-border px-2.5 py-2 text-sm text-fg hover:bg-surface-subtle"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">
+                    {group.name}
+                  </span>
+                  <span className="block truncate font-mono text-xs text-fg-secondary">
+                    {group.permissions.length > 0
+                      ? group.permissions.join(" · ")
+                      : t("admin.groupsNoPermissions")}
+                  </span>
+                </span>
+                <Switch
+                  checked={selected.includes(group.id)}
+                  onCheckedChange={(checked) => toggle(group.id, checked)}
+                />
+              </label>
+            ))
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={save.isPending}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending && (
+              <Loader2 size={16} strokeWidth={1.65} className="animate-spin" />
+            )}
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function AdminUsersPage() {
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
@@ -178,7 +263,15 @@ export default function AdminUsersPage() {
     onError: (err) => toastError(err),
   });
 
+  const groupsQuery = useQuery({
+    queryKey: ["admin-groups"],
+    queryFn: () => api.listGroups(),
+  });
+  const groups = groupsQuery.data?.data ?? [];
+  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
+
   const [quotaTarget, setQuotaTarget] = useState<AdminUser | null>(null);
+  const [groupTarget, setGroupTarget] = useState<AdminUser | null>(null);
 
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
@@ -214,12 +307,13 @@ export default function AdminUsersPage() {
         />
       ) : (
         <div className="overflow-x-auto rounded-md border border-border bg-surface">
-          <table className="w-full min-w-200 text-base">
+          <table className="w-full min-w-240 text-base">
             <thead>
               <tr className="border-b border-border text-left text-xs text-fg-secondary">
                 <th className="px-3 py-2 font-medium">{t("admin.usersUsername")}</th>
                 <th className="px-3 py-2 font-medium">{t("admin.usersEmail")}</th>
                 <th className="px-3 py-2 font-medium">{t("admin.usersRole")}</th>
+                <th className="px-3 py-2 font-medium">{t("admin.usersGroups")}</th>
                 <th className="px-3 py-2 font-medium">{t("admin.usersStatus")}</th>
                 <th className="px-3 py-2 font-medium">{t("admin.usersQuota")}</th>
                 <th className="px-3 py-2 font-medium">{t("admin.usersLastLogin")}</th>
@@ -261,6 +355,22 @@ export default function AdminUsersPage() {
                     </Select>
                   </td>
                   <td className="px-3 py-2.5">
+                    <span
+                      className="block max-w-40 truncate text-xs text-fg-secondary"
+                      title={(user.group_ids ?? [])
+                        .map((id) => groupNames.get(id))
+                        .filter(Boolean)
+                        .join("、")}
+                    >
+                      {(user.group_ids ?? []).length === 0
+                        ? t("admin.usersGroupsNone")
+                        : (user.group_ids ?? [])
+                            .map((id) => groupNames.get(id))
+                            .filter(Boolean)
+                            .join("、")}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5">
                     <label className="flex items-center gap-2 text-sm text-fg-secondary">
                       <Switch
                         checked={user.status === "active"}
@@ -287,13 +397,22 @@ export default function AdminUsersPage() {
                       : t("common.never")}
                   </td>
                   <td className="px-3 py-2.5">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setQuotaTarget(user)}
-                    >
-                      {t("admin.usersQuotaEdit")}
-                    </Button>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setGroupTarget(user)}
+                      >
+                        {t("admin.usersGroupsEdit")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setQuotaTarget(user)}
+                      >
+                        {t("admin.usersQuotaEdit")}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -318,6 +437,14 @@ export default function AdminUsersPage() {
 
       {quotaTarget && (
         <QuotaDialog user={quotaTarget} onClose={() => setQuotaTarget(null)} />
+      )}
+
+      {groupTarget && (
+        <GroupAssignDialog
+          user={groupTarget}
+          groups={groups}
+          onClose={() => setGroupTarget(null)}
+        />
       )}
     </div>
   );

@@ -509,6 +509,34 @@ export async function updateUser(id: string, body: schemas["AdminUserUpdateReque
   );
 }
 
+export function listGroups() {
+  return request<OkJson<operations["listGroups"]>>("/api/v1/admin/groups");
+}
+
+export async function createGroup(body: schemas["GroupCreateRequest"]) {
+  return unwrapData(
+    await request<OkJson<operations["createGroup"]>>("/api/v1/admin/groups", {
+      method: "POST",
+      json: body,
+    }),
+  );
+}
+
+export async function updateGroup(id: string, body: schemas["GroupUpdateRequest"]) {
+  return unwrapData(
+    await request<OkJson<operations["updateGroup"]>>(
+      `/api/v1/admin/groups/${encodeURIComponent(id)}`,
+      { method: "PATCH", json: body },
+    ),
+  );
+}
+
+export function deleteGroup(id: string) {
+  return request<void>(`/api/v1/admin/groups/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function getSettings() {
   return unwrapData(
     await request<OkJson<operations["getSettings"]>>("/api/v1/admin/settings"),

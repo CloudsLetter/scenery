@@ -14,6 +14,7 @@ import {
   Sun,
   Trash2,
   User,
+  UsersRound,
   X,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -44,6 +45,7 @@ const MAIN_NAV: NavItem[] = [
 
 const ADMIN_NAV: NavItem[] = [
   { href: "/admin/users", label: t("nav.users"), icon: <User size={16} strokeWidth={1.65} /> },
+  { href: "/admin/groups", label: t("nav.groups"), icon: <UsersRound size={16} strokeWidth={1.65} /> },
   { href: "/admin/storage", label: t("nav.storage"), icon: <HardDrive size={16} strokeWidth={1.65} /> },
   { href: "/admin/settings", label: t("nav.systemSettings"), icon: <SlidersHorizontal size={16} strokeWidth={1.65} /> },
   { href: "/admin/audit-logs", label: t("nav.auditLogs"), icon: <ScrollText size={16} strokeWidth={1.65} /> },
