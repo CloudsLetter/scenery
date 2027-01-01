@@ -119,7 +119,7 @@ echo "→ delivery + security headers"
 curl -fsS -D "$TMP/pub.h" -o "$TMP/pub.bin" "$BASE/i/$SHORT1/$SLUG1"
 grep -qi '^X-Content-Type-Options: nosniff' "$TMP/pub.h" || fail "missing nosniff"
 grep -qi "Content-Security-Policy: default-src 'none'" "$TMP/pub.h" || fail "missing CSP"
-grep -qi '^Cache-Control: public, max-age=31536000, immutable' "$TMP/pub.h" || fail "missing immutable cache"
+grep -qi '^Cache-Control: public, max-age=300, must-revalidate' "$TMP/pub.h" || fail "missing short revalidating public cache"
 grep -qi '^ETag:' "$TMP/pub.h" || fail "missing ETag"
 # Private image: set private, anonymous denied, signed URL allowed.
 curl -fsS -b "$JAR" -X PATCH "$BASE/api/v1/images/$SHORT1" \
