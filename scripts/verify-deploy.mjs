@@ -43,16 +43,17 @@ const ciYml = read(".github/workflows/ci.yml");
 const pnpmVersion = (ciYml.match(/corepack prepare pnpm@([^ ]+) --activate/) || [])[1];
 ok(Boolean(pnpmVersion), `CI pins pnpm version (${pnpmVersion})`);
 ok(Boolean(pnpmVersion) && dockerfile.includes(`corepack prepare pnpm@${pnpmVersion} --activate`), "Dockerfile pins the same pnpm version as CI");
-// The frontend is a static export embedded in the Go binary: shipping Node or
-// .next/standalone would be dead weight — and the missing Node binary was the
-// original CrashLoopBackOff cause.
+// The frontend is a Vite SPA embedded in the Go binary: shipping Node or a
+// separate web server would be dead weight — and the missing Node binary was
+// the original CrashLoopBackOff cause.
 const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf("AS runtime"));
 ok(!/\bnode\b/.test(runtimeStage), "runtime stage carries no Node runtime");
 ok(!/\.next\/standalone/.test(dockerfile), "runtime does not copy a Next server");
 ok(
-  /COPY\s+--from=web\s+\/src\/apps\/web\/out\s+apps\/server\/internal\/webui\/static/.test(dockerfile),
-  "server stage embeds the exported frontend into the binary",
+  /COPY\s+--from=web\s+\/src\/apps\/web\/dist\s+apps\/server\/internal\/webui\/static/.test(dockerfile),
+  "server stage embeds the built SPA dist into the binary",
 );
+ok(!/\/src\/apps\/web\/out/.test(dockerfile), "Dockerfile no longer copies the legacy Next static export");
 for (const line of dockerfile.split("\n")) {
   const m = line.match(/^COPY\s+(.*)$/);
   if (!m || line.includes("--from=")) continue;
@@ -63,6 +64,10 @@ for (const line of dockerfile.split("\n")) {
   }
 }
 ok(fs.existsSync(path.join(root, ".dockerignore")), ".dockerignore exists");
+ok(
+  /^apps\/web\/dist\s*$/m.test(read(".dockerignore")),
+  ".dockerignore excludes stale local apps/web/dist",
+);
 
 // --- Compose ----------------------------------------------------------------
 const compose = yaml.load(read("deploy/compose/docker-compose.yml"));
@@ -144,25 +149,42 @@ ok(/and \.Values\.persistence\.enabled \(not \.Values\.postgresql\.enabled\)/.te
 ok(!/password\s*:/i.test(read("deploy/helm/scenery/values.yaml")), "helm values contain no plaintext password");
 
 // --- Docs & scripts ---------------------------------------------------------
-const nextCfg = read("apps/web/next.config.ts");
+const viteCfg = read("apps/web/vite.config.ts");
+ok(fs.existsSync(path.join(root, "apps/web/index.html")), "Vite index.html exists");
+ok(/@vitejs\/plugin-react/.test(viteCfg) && /plugins:\s*\[[^\]]*react\(\)/.test(viteCfg), "vite.config uses @vitejs/plugin-react");
+ok(/"@"\s*:\s*fileURLToPath\(new URL\("\.\/src"/.test(viteCfg), "vite.config aliases @ to src");
+ok(/port:\s*3000/.test(viteCfg), "vite dev server uses port 3000");
 ok(
-  /import\s*\{[^}]*PHASE_PRODUCTION_BUILD[^}]*\}\s*from\s*["']next\/constants["']/.test(nextCfg) &&
-    /import\s*\{[^}]*PHASE_DEVELOPMENT_SERVER[^}]*\}\s*from\s*["']next\/constants["']/.test(nextCfg),
-  "next.config imports Next.js phase constants",
+  viteCfg.includes('"^/api(?:/|$)": { target: apiOrigin') &&
+    viteCfg.includes('"^/i(?:/|$)": { target: apiOrigin'),
+  "vite proxies /api and /i prefixes to the Go API",
 );
+ok(/outDir:\s*["']dist["']/.test(viteCfg), "vite builds into dist/");
+const webPkg = JSON.parse(read("apps/web/package.json"));
+const webDeps = { ...(webPkg.dependencies ?? {}), ...(webPkg.devDependencies ?? {}) };
+ok(!("next" in webDeps), "web package no longer depends on next");
+ok(!("eslint-config-next" in webDeps), "web package no longer depends on eslint-config-next");
+ok(/^7\./.test(String(webDeps["react-router-dom"] ?? "").replace(/^[~^]/, "")), "web package uses react-router-dom v7");
+ok(Boolean(webDeps.vite), "web package depends on vite");
+ok(/vite --port 3000/.test(webPkg.scripts?.dev ?? ""), "web dev script runs vite on port 3000");
 ok(
-  /phase\s*===\s*PHASE_PRODUCTION_BUILD\s*\?\s*\{\s*output:\s*["']export["']\s*\}/.test(nextCfg),
-  "next.config enables static export only for production builds",
+  /vite build && node scripts\/check-build\.mjs/.test(webPkg.scripts?.build ?? ""),
+  "web build runs vite build + check-build.mjs",
 );
-ok(
-  /phase\s*===\s*PHASE_DEVELOPMENT_SERVER\s*\?\s*\{[\s\S]*?rewrites:/.test(nextCfg),
-  "dev-only API rewrites are gated on PHASE_DEVELOPMENT_SERVER",
-);
+ok(!fs.existsSync(path.join(root, "apps/web/next.config.ts")), "next.config.ts removed");
+ok(!fs.existsSync(path.join(root, "apps/web/next-env.d.ts")), "next-env.d.ts removed");
 ok(!fs.existsSync(path.join(root, "apps/web/src/app/api/[...path]/route.ts")), "runtime /api proxy route removed (Go serves it)");
 ok(!fs.existsSync(path.join(root, "apps/web/src/app/i/[...path]/route.ts")), "runtime /i proxy route removed (Go serves it)");
 ok(!fs.existsSync(path.join(root, "apps/web/src/lib/api/proxy.ts")), "frontend proxy helper removed");
-ok(fs.existsSync(path.join(root, "apps/web/scripts/check-export.mjs")), "static export contract check exists");
+ok(!fs.existsSync(path.join(root, "apps/web/scripts/check-export.mjs")), "legacy check-export.mjs removed");
+ok(fs.existsSync(path.join(root, "apps/web/scripts/check-build.mjs")), "Vite build contract check exists");
+const webuiGo = read("apps/server/internal/webui/webui.go");
 ok(fs.existsSync(path.join(root, "apps/server/internal/webui/webui.go")), "Go static hosting handler exists");
+ok(/go:embed all:static/.test(webuiGo), "Go embeds the static dist directory");
+ok(!/shellRoutes/.test(webuiGo), "Go SPA handler dropped Next shell route map");
+ok(/h\.write\(w, r, "index\.html"\)/.test(webuiGo), "Go falls back to index.html for navigation routes");
+ok(!/404\.html/.test(webuiGo), "Go no longer serves an exported 404.html");
+ok(/HasPrefix\(name, "assets\/"\)/.test(webuiGo), "Go long-caches hashed assets");
 ok(/r\.NotFound\(webui\.New/.test(read("apps/server/internal/server/server.go")), "Go serves the frontend as its NotFound route");
 ok(/HorizontalPodAutoscaler/.test(tpl), "helm chart supports HPA template");
 ok(/ingress\.tls/.test(tpl), "helm ingress supports TLS");

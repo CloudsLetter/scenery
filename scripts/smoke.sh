@@ -32,9 +32,14 @@ echo "→ building server binary"
 (cd apps/server && go build -o "$BIN" ./cmd/scenery)
 
 echo "→ starting server on $BASE"
+WEB_DIR=""
+if [ -f "$ROOT/apps/web/dist/index.html" ]; then
+  WEB_DIR="$ROOT/apps/web/dist"
+fi
 SCENERY_ADDR="127.0.0.1:${PORT}" \
 SCENERY_DATA_DIR="$TMP/data" \
 SCENERY_PUBLIC_URL="$BASE" \
+SCENERY_WEB_DIR="$WEB_DIR" \
 SCENERY_SECRET_KEY="$(printf '42%.0s' {1..32})" \
 "$BIN" >"$LOG" 2>&1 &
 SERVER_PID=$!
@@ -44,6 +49,22 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 curl -fsS "$BASE/healthz" >/dev/null || fail "server did not become healthy"
+
+echo "→ static SPA fallback"
+if [ -n "$WEB_DIR" ]; then
+  for path in / /gallery; do
+    CODE="$(curl -sS -o "$TMP/index.html" -w '%{http_code}' "$BASE$path")"
+    assert_eq "$CODE" "200" "static $path status"
+    grep -q '<div id="root"></div>' "$TMP/index.html" || fail "static $path did not serve SPA index"
+  done
+  curl -fsS -D "$TMP/index.h" -o /dev/null "$BASE/gallery"
+  grep -qi '^Cache-Control: no-cache' "$TMP/index.h" || fail "SPA index missing no-cache"
+  grep -qi '^Content-Security-Policy:' "$TMP/index.h" || fail "SPA index missing CSP"
+  MISSING_ASSET_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/assets/missing.js")"
+  assert_eq "$MISSING_ASSET_CODE" "404" "missing static asset status"
+else
+  echo "· apps/web/dist not built; skipping static SPA fallback smoke"
+fi
 
 json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const p=process.argv[1].split(".");let v=j;for(const k of p)v=v?.[k];process.stdout.write(typeof v==="object"?JSON.stringify(v):String(v??""));})' "$1"; }
 

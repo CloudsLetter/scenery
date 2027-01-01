@@ -71,4 +71,4 @@ deploy-verify:
 	node scripts/verify-deploy.mjs
 
 clean:
-	rm -rf $(BIN_DIR) $(WEB_DIR)/.next $(COVERAGE_DIR)
+	rm -rf $(BIN_DIR) $(WEB_DIR)/dist $(COVERAGE_DIR)

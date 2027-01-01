@@ -79,7 +79,7 @@ jobs:
       - name: Web routing tests
         run: pnpm --filter web test
 
-      - name: Next.js production build
+      - name: Vite production build
         run: pnpm --filter web build
 
       - name: Lint OpenAPI contract

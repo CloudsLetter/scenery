@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Scenery multi-stage image: static frontend export -> Go+libvips build ->
-# slim runtime. The exported frontend is embedded into the Go binary
-# (apps/server/internal/webui), so the runtime stage needs no Node, no Next
+# Scenery multi-stage image: Vite SPA build -> Go+libvips build ->
+# slim runtime. The built SPA is embedded into the Go binary
+# (apps/server/internal/webui), so the runtime stage needs no Node, no web
 # server and no entrypoint script: one process, one port.
 # Build context is the repository root.
 
@@ -15,10 +15,7 @@ COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --filter @scenery/web... --filter @scenery/api-contract...
 COPY packages/api-contract packages/api-contract
 COPY apps/web apps/web
-# check-export.mjs (run by the web build) reads shell route names from
-# webui.go, so the file must exist in the build context before building.
-COPY apps/server/internal/webui/webui.go apps/server/internal/webui/webui.go
-# output: "export" -> apps/web/out (HTML/CSS/JS only; no server runtime).
+# Vite build -> apps/web/dist (HTML/CSS/JS/fonts only; no server runtime).
 RUN pnpm --filter @scenery/web build
 
 FROM golang:1.27-bookworm AS server
@@ -26,8 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libv
 WORKDIR /src
 COPY apps/server/go.mod apps/server/go.sum apps/server/
 COPY apps/server ./apps/server
-# Embed the exported frontend; internal/webui serves it as its NotFound route.
-COPY --from=web /src/apps/web/out apps/server/internal/webui/static/
+# Embed the built SPA; internal/webui serves it with SPA fallback.
+COPY --from=web /src/apps/web/dist apps/server/internal/webui/static/
 RUN cd apps/server && CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/scenery ./cmd/scenery
 
 FROM debian:bookworm-slim AS runtime
