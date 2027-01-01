@@ -13,7 +13,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -39,15 +39,17 @@ const DEMO_PHOTOS = [
 function CopyRow({
   label,
   value,
+  copyValue,
 }: {
   label: string;
   value: string;
+  copyValue?: () => string;
 }) {
   const [copied, setCopied] = useState(false);
 
   const onCopy = async () => {
     try {
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(copyValue ? copyValue() : value);
       setCopied(true);
       toast.success(t("common.copied"), { duration: 1600 });
       setTimeout(() => setCopied(false), 1600);
@@ -261,17 +263,15 @@ export default function HomePage() {
 
   const [demoIndex, setDemoIndex] = useState(0);
   const demo = DEMO_PHOTOS[demoIndex];
-  const absoluteUrl = useMemo(
-    () => (typeof window === "undefined" ? demo.file : `${window.location.origin}${demo.file}`),
-    [demo.file],
-  );
-
-  const links = {
-    raw: absoluteUrl,
-    markdown: `![${demo.name}](${absoluteUrl})`,
-    html: `<img src="${absoluteUrl}" alt="${demo.name}" />`,
-    bbcode: `[img]${absoluteUrl}[/img]`,
-  };
+  // 渲染统一用相对路径，保证 SSR 与客户端首帧一致；复制时再补全绝对地址。
+  const buildLinks = (url: string) => ({
+    raw: url,
+    markdown: `![${demo.name}](${url})`,
+    html: `<img src="${url}" alt="${demo.name}" />`,
+    bbcode: `[img]${url}[/img]`,
+  });
+  const links = buildLinks(demo.file);
+  const copyLinks = () => buildLinks(`${window.location.origin}${demo.file}`);
 
   return (
     <div className="min-h-screen bg-bg">
@@ -389,10 +389,10 @@ export default function HomePage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <CopyRow label={t("home.demoFormatRaw")} value={links.raw} />
-              <CopyRow label={t("home.demoFormatMarkdown")} value={links.markdown} />
-              <CopyRow label={t("home.demoFormatHtml")} value={links.html} />
-              <CopyRow label={t("home.demoFormatBbcode")} value={links.bbcode} />
+              <CopyRow label={t("home.demoFormatRaw")} value={links.raw} copyValue={() => copyLinks().raw} />
+              <CopyRow label={t("home.demoFormatMarkdown")} value={links.markdown} copyValue={() => copyLinks().markdown} />
+              <CopyRow label={t("home.demoFormatHtml")} value={links.html} copyValue={() => copyLinks().html} />
+              <CopyRow label={t("home.demoFormatBbcode")} value={links.bbcode} copyValue={() => copyLinks().bbcode} />
               <p className="text-xs text-fg-secondary">
                 {demo.name} · {t("home.footerLicense")}
               </p>
